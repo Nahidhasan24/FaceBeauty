@@ -2,6 +2,9 @@ package com.facebeauty;
 
 import android.graphics.Bitmap;
 
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.util.Locale;
 
 /**
@@ -47,6 +50,60 @@ public final class ColorGrade {
         g.shadowColor = shadowColor;
         g.highlightColor = highlightColor;
         return g;
+    }
+
+    /** Mix of two grades: t = 0 gives {@code a}, 1 gives {@code b}. */
+    public static ColorGrade lerp(ColorGrade a, ColorGrade b, float t) {
+        t = clamp01(t);
+        ColorGrade g = new ColorGrade();
+        g.exposure = a.exposure + (b.exposure - a.exposure) * t;
+        g.contrast = a.contrast + (b.contrast - a.contrast) * t;
+        g.saturation = a.saturation + (b.saturation - a.saturation) * t;
+        g.vibrance = a.vibrance + (b.vibrance - a.vibrance) * t;
+        g.temperature = a.temperature + (b.temperature - a.temperature) * t;
+        g.tint = a.tint + (b.tint - a.tint) * t;
+        g.glow = a.glow + (b.glow - a.glow) * t;
+        g.fade = a.fade + (b.fade - a.fade) * t;
+        g.splitTone = a.splitTone + (b.splitTone - a.splitTone) * t;
+        g.shadowColor = BeautyCatalog.blend(a.shadowColor, b.shadowColor, t);
+        g.highlightColor = BeautyCatalog.blend(a.highlightColor, b.highlightColor, t);
+        return g;
+    }
+
+    JSONObject toJson() throws JSONException {
+        JSONObject o = new JSONObject();
+        o.put("exposure", round(exposure));
+        o.put("contrast", round(contrast));
+        o.put("saturation", round(saturation));
+        o.put("vibrance", round(vibrance));
+        o.put("temperature", round(temperature));
+        o.put("tint", round(tint));
+        o.put("glow", round(glow));
+        o.put("fade", round(fade));
+        o.put("splitTone", round(splitTone));
+        o.put("shadowColor", BeautyParams.hex(shadowColor));
+        o.put("highlightColor", BeautyParams.hex(highlightColor));
+        return o;
+    }
+
+    static ColorGrade fromJson(JSONObject o) throws JSONException {
+        ColorGrade g = new ColorGrade();
+        g.exposure = (float) o.optDouble("exposure", 0);
+        g.contrast = (float) o.optDouble("contrast", 0);
+        g.saturation = (float) o.optDouble("saturation", 0);
+        g.vibrance = (float) o.optDouble("vibrance", 0);
+        g.temperature = (float) o.optDouble("temperature", 0);
+        g.tint = (float) o.optDouble("tint", 0);
+        g.glow = (float) o.optDouble("glow", 0);
+        g.fade = (float) o.optDouble("fade", 0);
+        g.splitTone = (float) o.optDouble("splitTone", 0);
+        if (o.has("shadowColor")) g.shadowColor = BeautyParams.parseColor(o.get("shadowColor"));
+        if (o.has("highlightColor")) g.highlightColor = BeautyParams.parseColor(o.get("highlightColor"));
+        return g;
+    }
+
+    private static double round(float v) {
+        return Math.round(v * 1000.0) / 1000.0;
     }
 
     // ------------------------------------------------------------ looks

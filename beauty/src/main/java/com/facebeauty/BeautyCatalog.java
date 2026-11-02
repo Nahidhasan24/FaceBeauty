@@ -19,7 +19,8 @@ import java.util.List;
 public final class BeautyCatalog {
 
     public enum Category {
-        LOOKS("Filters"), SKIN("Skin"), RESHAPE("Reshape"), EYES("Eyes"), MAKEUP("Makeup");
+        /** {@link HeroFilter} looks and the feature sets (skin white, nose, eyes, lips, face). */
+        HERO("Beauty"), LOOKS("Filters"), SKIN("Skin"), RESHAPE("Reshape"), EYES("Eyes"), MAKEUP("Makeup");
 
         public final String label;
 
@@ -84,6 +85,11 @@ public final class BeautyCatalog {
 
         public boolean isLook() {
             return category == Category.LOOKS;
+        }
+
+        /** A whole {@link HeroFilter} look: setting it replaces every other effect. */
+        public boolean isHero() {
+            return HeroFilter.find(id) != null;
         }
 
         public boolean hasColors() {
@@ -179,6 +185,19 @@ public final class BeautyCatalog {
 
     private static List<Item> build() {
         List<Item> l = new ArrayList<>();
+
+        // Hero looks (the slider is the look's intensity), then the feature sets they are made of.
+        Category h = Category.HERO;
+        for (HeroFilter hero : HeroFilter.values()) {
+            slider(l, hero.id, hero.label, hero.icon, h, 0.8f,
+                    p -> hero.isAppliedTo(p) ? p.presetIntensity : 0f, (p, v) -> p.set(hero.params(v)));
+        }
+        slider(l, "set_skin_white", "Skin white", "🤍", h, 0.6f, BeautyParams::skinWhiteAmount, BeautyParams::skinWhite);
+        slider(l, "set_nose", "Nose set", "👃", h, 0.6f, BeautyParams::noseSetAmount, BeautyParams::noseSet);
+        slider(l, "set_eyes", "Eye set", "👁", h, 0.6f, BeautyParams::eyeSetAmount, BeautyParams::eyeSet);
+        slider(l, "set_lips_natural", "Lips natural", "💋", h, 0.6f,
+                BeautyParams::lipsNaturalAmount, BeautyParams::lipsNatural);
+        slider(l, "set_face", "Face V-line", "💎", h, 0.6f, BeautyParams::faceSetAmount, BeautyParams::faceSet);
 
         // Filters: colour grade + matching skin tone, one slider for strength.
         look(l, "look_none", "None", null, 0, 0f);

@@ -230,6 +230,26 @@ beautyView.setParams(p);                   // any thread; copied internally
 
 Every field is described in the [Effects reference](effects.md).
 
+### Hero filters, feature sets and helpers
+
+```java
+// A complete look in one line (EVERYDAY, FAIR_GLOW, KAJAL, EID_GLAM, BRIDAL), optionally weaker.
+beautyView.setParams(HeroFilter.BRIDAL.params());
+beautyView.setParams(HeroFilter.KAJAL.params(0.6f));
+
+// Or build one from feature sets (each 0..1, chainable).
+BeautyParams mine = BeautyParams.none()
+        .skinWhite(0.7f).noseSet(0.5f).eyeSet(0.6f).lipsNatural(0.5f).faceSet(0.4f);
+
+BeautyParams softer = mine.withIntensity(0.5f);                       // whole look at 50 %
+BeautyParams mix = BeautyParams.lerp(mine, HeroFilter.EID_GLAM.params(), 0.3f);
+mine.clearMakeup();                                                  // also clearSkin/Reshape/Filter
+
+// Save and restore the user's look.
+prefs.edit().putString("look", mine.toJson()).apply();
+BeautyParams restored = BeautyParams.fromJson(prefs.getString("look", "{}"));
+```
+
 ## 5. Photos and recorded video (`BeautyImageProcessor`)
 
 ```java
@@ -374,6 +394,15 @@ for (BeautyCatalog.Item item : BeautyCatalog.items(BeautyCatalog.Category.RESHAP
 }
 
 // Filters: item.isLook(), item.previewColor() for the swatch, item.set(params, strength) to apply.
+
+// Beauty tab (Category.HERO): the five hero filters, then the feature sets.
+for (BeautyCatalog.Item item : BeautyCatalog.items(BeautyCatalog.Category.HERO)) {
+    if (item.isHero()) {
+        item.set(params, 0.8f);         // replaces the whole look; get(params) is its intensity
+    } else {
+        item.set(params, 0.6f);         // Skin white, Nose set, Eye set, Lips natural, Face V-line
+    }
+}
 ```
 
 ## 8. Performance settings (`BeautyConfig`)

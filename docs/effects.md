@@ -18,6 +18,54 @@ All effects are fields of `BeautyParams`. Values are `0..1` (off at 0) unless ma
 
 Start from a preset and change single fields: `BeautyParams.natural().apply { lipstick = 0.5f }`.
 
+## Hero filters
+
+Complete looks tuned for South Asian (Bangladeshi) taste and skin tones: bright, glowing skin that stays warm instead of turning ashy, a sharp nose, big kajal-lined eyes, a V-line face, and natural to bridal lips. They are the first tab ("Beauty") of `BeautyPanelView`.
+
+| `HeroFilter` | Look |
+|---|---|
+| `EVERYDAY` | Light polish: soft bright skin, a hint of kajal, rosy lips |
+| `FAIR_GLOW` | Milky fair skin with a pink flush and soft glow |
+| `KAJAL` | Big eyes, bold kohl liner and lashes, the rest natural |
+| `EID_GLAM` | Festive: berry gloss lips, mauve shadow, liner, blush, highlight |
+| `BRIDAL` | Bengali bride: golden glow, red lips, gold shadow, heavy kajal and lashes |
+
+```kotlin
+view.setParams(HeroFilter.BRIDAL.params())        // full strength
+view.setParams(HeroFilter.KAJAL.params(0.6f))     // 60 %: every effect and the colour look scale together
+val mine = HeroFilter.EID_GLAM.params().noseSet(0.3f).apply { lipColor = 0xFFC62828.toInt() }
+```
+
+`params()` returns a new object each time, so edit it freely. It records the look in `preset` (the filter's `id`) and `presetIntensity`; renderers ignore both, and `HeroFilter.find(id)` / `hero.isAppliedTo(params)` read them back.
+
+## Feature sets
+
+Each set tunes a group of related fields together with one `0..1` amount. Sets are chainable and can go on top of any preset. A set *owns* its fields and writes them as template × amount, so calling it again with a new amount re-tunes it. Whichever set or field you write last wins.
+
+| Method | Fields it sets |
+|---|---|
+| `skinWhite(a)` | `smoothing`, `whitening`, porcelain `skinTint`, `rosy`, `darkCircles`, stronger `bodySkin` (so the neck matches) |
+| `noseSet(a)` | `noseSlim`, slightly shorter `noseLength`, `highlight` on the bridge |
+| `eyeSet(a)` | `eyeEnlarge`, `eyeBrighten`, black kajal `eyeliner`, `eyelashes` |
+| `lipsNatural(a)` | Rosy-pink `lipstick` with light `lipGloss`, slightly fuller `mouthSize` |
+| `faceSet(a)` | V-line: `faceSlim`, `chinSlim`, `cheekbone`, `faceSmall` |
+
+```kotlin
+val p = BeautyParams.none().skinWhite(0.7f).noseSet(0.5f).eyeSet(0.6f).lipsNatural(0.5f).faceSet(0.4f)
+```
+
+## Helpers
+
+| Method | |
+|---|---|
+| `withIntensity(t)` | Copy with every effect, and the colour look's strength, scaled by `t` (0..1). Colours and `bodySkin` are kept. One "strength" slider for any look |
+| `BeautyParams.lerp(a, b, t)` | Blend two looks: strengths, colours and colour grades mix. A colour look that only one side has fades in or out. Two different LUT images cannot mix, so the nearer one is used |
+| `clearSkin()`, `clearReshape()`, `clearMakeup()`, `clearFilter()` | Switch off one group of effects (chainable) |
+| `toJson()` / `BeautyParams.fromJson(json)` | Save and restore a look (prefs, server, sharing). Colours are `"#AARRGGBB"`. Missing keys keep their defaults, so saved looks survive library updates. A custom `lut` bitmap is not saved |
+| `ColorGrade.lerp(a, b, t)` | Mix two colour grades |
+
+Blending between two *different* grades bakes a new LUT for every new `t`. That is fine for a short transition, but avoid doing it on every frame of a long animation on low-end phones. `withIntensity` never re-bakes.
+
 ## Skin
 
 | Field | Effect |

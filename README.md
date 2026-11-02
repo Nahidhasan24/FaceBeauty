@@ -14,6 +14,7 @@ Real-time, on-device face beautification for Android: skin retouch, face reshape
 
 | Category | Effects |
 |---|---|
+| Beauty | Hero filters tuned for South Asian taste: Everyday, Fair glow, Kajal, Eid glam, Bridal. Feature sets: Skin white, Nose set, Eye set, Lips natural, Face V-line |
 | Filters | Natural, White, Golden, Silky, Glow, Fresh, Rosy, Peach, Milk, Bronze, Mono, and custom LUT images (PNG) |
 | Skin | Smooth, Whiten, Skin tone (golden, peach, porcelain, bronze, rosy), Rosy, Clarity, Dark circles, Smile lines, Highlight, Neck match |
 | Reshape | Big eyes, Slim face, Small face, V chin, Chin length ±, Cheekbones, Forehead ±, Slim nose, Nose length ±, Mouth ±, Eye distance ± |
@@ -166,6 +167,22 @@ preview.setSurfaceProvider(mainExecutor, request -> {           // CameraX Previ
 
 A complete Java camera screen (CameraX, effect panel, capture, photo editing) is in [`MainActivity.java`](app/src/main/java/com/facebeauty/sample/MainActivity.java).
 
+## One-line looks
+
+```kotlin
+beautyView.setParams(HeroFilter.BRIDAL.params())                    // EVERYDAY, FAIR_GLOW, KAJAL, EID_GLAM, BRIDAL
+beautyView.setParams(HeroFilter.KAJAL.params(0.6f))                 // any look at 60 %
+
+// Build your own from feature sets (each 0..1, chainable):
+val mine = BeautyParams.natural().skinWhite(0.7f).noseSet(0.5f).eyeSet(0.6f).lipsNatural(0.5f)
+
+mine.withIntensity(0.5f)                                            // whole look weaker
+BeautyParams.lerp(mine, HeroFilter.EID_GLAM.params(), 0.3f)         // blend two looks
+prefs.edit().putString("look", mine.toJson()).apply()               // save; BeautyParams.fromJson(...) restores
+```
+
+The Java calls are the same. See [Hero filters, feature sets and helpers](docs/effects.md#hero-filters).
+
 ## Documentation
 
 | Guide | |
@@ -184,7 +201,7 @@ A runnable sample is in [`app/`](app): a CameraX preview, the LiveKit pipeline w
 
 | Artifact | Contents |
 |---|---|
-| `beauty` | Core: `BeautyGLView`, `BeautyImageProcessor`, `BeautyRenderer`, `SyncedBeautyRenderer`, `FaceTracker`, `BeautyParams`, `ColorGrade`, `BeautyConfig`, `BeautyPanelView`, `BeautyCatalog` |
+| `beauty` | Core: `BeautyGLView`, `BeautyImageProcessor`, `BeautyRenderer`, `SyncedBeautyRenderer`, `FaceTracker`, `BeautyParams`, `HeroFilter`, `ColorGrade`, `BeautyConfig`, `BeautyPanelView`, `BeautyCatalog` |
 | `beauty-livekit` | `BeautyVideoProcessor` (LiveKit/WebRTC `VideoProcessor`), `BeautyCameraCapturer` |
 
 ## License

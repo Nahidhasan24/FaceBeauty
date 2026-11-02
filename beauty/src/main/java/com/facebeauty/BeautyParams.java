@@ -1,10 +1,26 @@
 package com.facebeauty;
 
+import android.graphics.Color;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.Locale;
+
 /**
  * Strength of every effect. Floats are 0..1 unless documented as -1..1 (two-way sliders where 0
  * is neutral); values outside are clamped at render time. Mutable on purpose so a UI can bind
  * sliders straight to fields; renderers copy it on {@code setParams}, so it is safe to keep
  * editing the same instance. {@link BeautyCatalog} describes every field for building selectors.
+ *
+ * <p>Besides the fields there are chainable feature sets and helpers:
+ * <pre>
+ * BeautyParams p = BeautyParams.natural().skinWhite(0.7f).noseSet(0.5f).eyeSet(0.6f).lipsNatural(0.5f);
+ * BeautyParams bride = HeroFilter.BRIDAL.params(0.8f);          // a complete look at 80 %
+ * BeautyParams half = bride.withIntensity(0.5f);                 // any look, weaker
+ * BeautyParams mid = BeautyParams.lerp(p, bride, 0.3f);          // blend two looks
+ * String saved = p.toJson();  BeautyParams back = BeautyParams.fromJson(saved);
+ * </pre>
  */
 public final class BeautyParams {
 
@@ -98,6 +114,12 @@ public final class BeautyParams {
     public float eyelashes;
     public int eyelashColor = 0xFF100C0C;
 
+    // ---- template info (renderers ignore these)
+    /** Id of the {@link HeroFilter} these params were built from, or null for a custom look. */
+    public String preset;
+    /** Intensity {@link #preset} was applied at, 0..1. */
+    public float presetIntensity;
+
     public BeautyParams() {
     }
 
@@ -106,50 +128,250 @@ public final class BeautyParams {
     }
 
     public BeautyParams set(BeautyParams o) {
-        smoothing = o.smoothing;
-        whitening = o.whitening;
-        rosy = o.rosy;
-        sharpen = o.sharpen;
-        eyeEnlarge = o.eyeEnlarge;
-        faceSlim = o.faceSlim;
-        chinSlim = o.chinSlim;
-        noseSlim = o.noseSlim;
-        lipstick = o.lipstick;
-        lipColor = o.lipColor;
-        lipGloss = o.lipGloss;
-        teethWhiten = o.teethWhiten;
-        eyeBrighten = o.eyeBrighten;
-        bodySkin = o.bodySkin;
-        blush = o.blush;
-        blushColor = o.blushColor;
-        eyeshadow = o.eyeshadow;
-        eyeshadowColor = o.eyeshadowColor;
-        eyeliner = o.eyeliner;
-        eyelinerColor = o.eyelinerColor;
+        for (FloatField f : FLOATS) f.set.set(this, f.get.get(o));
+        for (ColorField c : COLORS) c.set.set(this, c.get.get(o));
         grade = o.grade != null ? o.grade.copy() : null;
         lut = o.lut;
-        gradeStrength = o.gradeStrength;
-        skinTint = o.skinTint;
-        skinTintAmount = o.skinTintAmount;
-        darkCircles = o.darkCircles;
-        smileLines = o.smileLines;
-        highlight = o.highlight;
-        faceSmall = o.faceSmall;
-        cheekbone = o.cheekbone;
-        chinLength = o.chinLength;
-        forehead = o.forehead;
-        noseLength = o.noseLength;
-        mouthSize = o.mouthSize;
-        eyeDistance = o.eyeDistance;
-        lens = o.lens;
-        lensColor = o.lensColor;
-        eyelashes = o.eyelashes;
-        eyelashColor = o.eyelashColor;
+        preset = o.preset;
         return this;
     }
 
     public BeautyParams copy() {
         return new BeautyParams(this);
+    }
+
+    // ------------------------------------------------------------ feature sets
+    // Each set owns a few fields and writes them as (its template value x amount), so calling it
+    // again with a new amount re-tunes it. Chain them on any preset; amount is 0..1.
+
+    static final float SKIN_WHITE_WHITENING = 0.65f;
+    static final float NOSE_SET_SLIM = 0.55f;
+    static final float EYE_SET_LINER = 0.55f;
+    static final float LIPS_NATURAL_LIPSTICK = 0.40f;
+    static final float FACE_SET_SLIM = 0.35f;
+
+    /**
+     * Bright, even, fair skin that keeps a warm undertone: smoothing, whitening, porcelain tint, a
+     * touch of pink, dark-circle removal, and a stronger neck match so the face is not a mask.
+     */
+    public BeautyParams skinWhite(float amount) {
+        float a = clamp01(amount);
+        smoothing = 0.55f * a;
+        whitening = SKIN_WHITE_WHITENING * a;
+        skinTint = 0xFFFFE4E1;
+        skinTintAmount = 0.30f * a;
+        rosy = 0.12f * a;
+        darkCircles = 0.50f * a;
+        bodySkin = 0.70f + 0.15f * a;
+        return this;
+    }
+
+    /** Slimmer nose wings, a slightly lifted tip and a highlighted bridge for a sharp nose. */
+    public BeautyParams noseSet(float amount) {
+        float a = clamp01(amount);
+        noseSlim = NOSE_SET_SLIM * a;
+        noseLength = -0.10f * a;
+        highlight = 0.30f * a;
+        return this;
+    }
+
+    /** Big, bright eyes lined with kajal: enlarge, eye whites, black liner and fuller lashes. */
+    public BeautyParams eyeSet(float amount) {
+        float a = clamp01(amount);
+        eyeEnlarge = 0.35f * a;
+        eyeBrighten = 0.50f * a;
+        eyeliner = EYE_SET_LINER * a;
+        eyelinerColor = 0xFF1A1414;
+        eyelashes = 0.45f * a;
+        eyelashColor = 0xFF100C0C;
+        return this;
+    }
+
+    /** Soft rosy-pink lips with a little gloss, slightly fuller. Keeps the real lip texture. */
+    public BeautyParams lipsNatural(float amount) {
+        float a = clamp01(amount);
+        lipstick = LIPS_NATURAL_LIPSTICK * a;
+        lipColor = 0xFFE05A7A;
+        lipGloss = 0.25f * a;
+        mouthSize = 0.10f * a;
+        return this;
+    }
+
+    /** V-line oval face: slimmer jaw, narrower chin and cheekbones, slightly smaller face. */
+    public BeautyParams faceSet(float amount) {
+        float a = clamp01(amount);
+        faceSlim = FACE_SET_SLIM * a;
+        chinSlim = 0.30f * a;
+        cheekbone = 0.15f * a;
+        faceSmall = 0.15f * a;
+        return this;
+    }
+
+    // How strong each set currently looks, read back from its main field (for selector sliders).
+
+    float skinWhiteAmount() {
+        return clamp01(whitening / SKIN_WHITE_WHITENING);
+    }
+
+    float noseSetAmount() {
+        return clamp01(noseSlim / NOSE_SET_SLIM);
+    }
+
+    float eyeSetAmount() {
+        return clamp01(eyeliner / EYE_SET_LINER);
+    }
+
+    float lipsNaturalAmount() {
+        return clamp01(lipstick / LIPS_NATURAL_LIPSTICK);
+    }
+
+    float faceSetAmount() {
+        return clamp01(faceSlim / FACE_SET_SLIM);
+    }
+
+    // ------------------------------------------------------------ clearing
+
+    /** Turns off skin retouch: smoothing, whitening, tint, rosy, clarity, under-eye, folds, highlight, eyes, teeth. */
+    public BeautyParams clearSkin() {
+        smoothing = whitening = skinTintAmount = rosy = sharpen = 0f;
+        darkCircles = smileLines = highlight = eyeBrighten = teethWhiten = 0f;
+        return this;
+    }
+
+    /** Turns off every reshape effect. */
+    public BeautyParams clearReshape() {
+        eyeEnlarge = faceSlim = faceSmall = chinSlim = chinLength = cheekbone = 0f;
+        forehead = noseSlim = noseLength = mouthSize = eyeDistance = 0f;
+        return this;
+    }
+
+    /** Turns off lipstick, gloss, blush, eyeshadow, eyeliner, lashes and lenses (colours are kept). */
+    public BeautyParams clearMakeup() {
+        lipstick = lipGloss = blush = eyeshadow = eyeliner = eyelashes = lens = 0f;
+        return this;
+    }
+
+    /** Removes the colour look ({@link #grade} and {@link #lut}). */
+    public BeautyParams clearFilter() {
+        grade = null;
+        lut = null;
+        return this;
+    }
+
+    // ------------------------------------------------------------ intensity and blending
+
+    /**
+     * A copy with every effect scaled by {@code intensity} (0 = nothing, 1 = unchanged), including
+     * the colour look's strength. Colours and the neck match stay as they are. Handy as the one
+     * "strength" slider of a whole look.
+     */
+    public BeautyParams withIntensity(float intensity) {
+        BeautyParams zero = copy();
+        for (FloatField f : FLOATS) if (f.scales) f.set.set(zero, 0f);
+        zero.clearFilter(); // lerp() then fades this look in from nothing
+        return lerp(zero, this, intensity);
+    }
+
+    /**
+     * Blends two looks: strengths and colours mix, colour grades mix, a look that only one side has
+     * fades in or out. Two different LUT images cannot mix, so the nearer one is used. Blending
+     * between two different grades re-bakes the LUT for every new {@code t}; fine for a transition,
+     * avoid it on every frame of a long animation on low-end phones.
+     */
+    public static BeautyParams lerp(BeautyParams a, BeautyParams b, float t) {
+        t = clamp01(t);
+        BeautyParams out = new BeautyParams();
+        for (FloatField f : FLOATS) {
+            float va = f.get.get(a);
+            f.set.set(out, va + (f.get.get(b) - va) * t);
+        }
+        for (ColorField c : COLORS) c.set.set(out, BeautyCatalog.blend(c.get.get(a), c.get.get(b), t));
+        out.preset = t < 0.5f ? a.preset : b.preset;
+
+        float ea = a.lookStrength(), eb = b.lookStrength();
+        BeautyParams near = t < 0.5f ? a : b;
+        if (ea <= 0f && eb <= 0f) {
+            out.grade = null;
+            out.lut = null;
+        } else if (ea <= 0f) {
+            out.takeLook(b, eb * t);
+        } else if (eb <= 0f) {
+            out.takeLook(a, ea * (1f - t));
+        } else if (a.lut == null && b.lut == null) {
+            out.grade = ColorGrade.lerp(a.grade, b.grade, t);
+            out.lut = null;
+        } else if (a.lut == b.lut) {
+            out.lut = a.lut;
+        } else {
+            out.takeLook(near, near.gradeStrength);
+        }
+        return out;
+    }
+
+    private float lookStrength() {
+        return grade != null || lut != null ? gradeStrength : 0f;
+    }
+
+    /** Uses src's look at {@code strength}; a look faded to nothing is removed, not kept at 0. */
+    private void takeLook(BeautyParams src, float strength) {
+        if (strength <= 0f) {
+            clearFilter();
+            return;
+        }
+        grade = src.grade != null ? src.grade.copy() : null;
+        lut = src.lut;
+        gradeStrength = strength;
+    }
+
+    // ------------------------------------------------------------ saving
+
+    /**
+     * Every setting as JSON, for saving a user's look (prefs, server, sharing). Colours are
+     * "#AARRGGBB". A custom {@link #lut} bitmap is not included; set it again after loading.
+     */
+    public String toJson() {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("version", 1);
+            for (FloatField f : FLOATS) o.put(f.name, Math.round(f.get.get(this) * 1000.0) / 1000.0);
+            for (ColorField c : COLORS) o.put(c.name, hex(c.get.get(this)));
+            if (grade != null) o.put("grade", grade.toJson());
+            if (preset != null) o.put("preset", preset);
+            return o.toString();
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Reads {@link #toJson()} output. Missing keys keep their defaults and unknown keys are ignored,
+     * so looks saved by older or newer versions still load. Colours may be "#RRGGBB",
+     * "#AARRGGBB" or ARGB numbers.
+     *
+     * @throws IllegalArgumentException if the text is not a JSON object
+     */
+    public static BeautyParams fromJson(String json) {
+        BeautyParams p = new BeautyParams();
+        try {
+            JSONObject o = new JSONObject(json);
+            for (FloatField f : FLOATS) if (o.has(f.name)) f.set.set(p, (float) o.getDouble(f.name));
+            for (ColorField c : COLORS) if (o.has(c.name)) c.set.set(p, parseColor(o.get(c.name)));
+            JSONObject g = o.optJSONObject("grade");
+            p.grade = g != null ? ColorGrade.fromJson(g) : null;
+            p.preset = o.isNull("preset") ? null : o.getString("preset");
+        } catch (JSONException | IllegalArgumentException e) {
+            throw new IllegalArgumentException("Not a BeautyParams JSON: " + e.getMessage(), e);
+        }
+        return p;
+    }
+
+    static String hex(int color) {
+        return String.format(Locale.US, "#%08X", color);
+    }
+
+    static int parseColor(Object v) {
+        if (v instanceof Number) return (int) ((Number) v).longValue();
+        return Color.parseColor(v.toString());
     }
 
     /** Everything off: renders the camera image unchanged. */
@@ -292,4 +514,83 @@ public final class BeautyParams {
     boolean hasRegions() {
         return darkCircles > 0f || smileLines > 0f || highlight > 0f || lens > 0f || eyeBrighten > 0f;
     }
+
+    private static float clamp01(float v) {
+        return Math.max(0f, Math.min(1f, v));
+    }
+
+    // ------------------------------------------------------------ field table
+    // Every float and colour field, once. set(), lerp(), withIntensity() and JSON all walk these,
+    // so a new field only needs a line here.
+
+    private static final class FloatField {
+        final String name;
+        /** A strength that withIntensity() scales (false for bodySkin, a ratio, and gradeStrength, which lerp() fades). */
+        final boolean scales;
+        final BeautyCatalog.Getter get;
+        final BeautyCatalog.Setter set;
+
+        FloatField(String name, boolean scales, BeautyCatalog.Getter get, BeautyCatalog.Setter set) {
+            this.name = name;
+            this.scales = scales;
+            this.get = get;
+            this.set = set;
+        }
+    }
+
+    private static final class ColorField {
+        final String name;
+        final BeautyCatalog.ColorGetter get;
+        final BeautyCatalog.ColorSetter set;
+
+        ColorField(String name, BeautyCatalog.ColorGetter get, BeautyCatalog.ColorSetter set) {
+            this.name = name;
+            this.get = get;
+            this.set = set;
+        }
+    }
+
+    private static final FloatField[] FLOATS = {
+            new FloatField("smoothing", true, p -> p.smoothing, (p, v) -> p.smoothing = v),
+            new FloatField("whitening", true, p -> p.whitening, (p, v) -> p.whitening = v),
+            new FloatField("rosy", true, p -> p.rosy, (p, v) -> p.rosy = v),
+            new FloatField("sharpen", true, p -> p.sharpen, (p, v) -> p.sharpen = v),
+            new FloatField("eyeEnlarge", true, p -> p.eyeEnlarge, (p, v) -> p.eyeEnlarge = v),
+            new FloatField("faceSlim", true, p -> p.faceSlim, (p, v) -> p.faceSlim = v),
+            new FloatField("chinSlim", true, p -> p.chinSlim, (p, v) -> p.chinSlim = v),
+            new FloatField("noseSlim", true, p -> p.noseSlim, (p, v) -> p.noseSlim = v),
+            new FloatField("lipstick", true, p -> p.lipstick, (p, v) -> p.lipstick = v),
+            new FloatField("lipGloss", true, p -> p.lipGloss, (p, v) -> p.lipGloss = v),
+            new FloatField("teethWhiten", true, p -> p.teethWhiten, (p, v) -> p.teethWhiten = v),
+            new FloatField("eyeBrighten", true, p -> p.eyeBrighten, (p, v) -> p.eyeBrighten = v),
+            new FloatField("bodySkin", false, p -> p.bodySkin, (p, v) -> p.bodySkin = v),
+            new FloatField("blush", true, p -> p.blush, (p, v) -> p.blush = v),
+            new FloatField("eyeshadow", true, p -> p.eyeshadow, (p, v) -> p.eyeshadow = v),
+            new FloatField("eyeliner", true, p -> p.eyeliner, (p, v) -> p.eyeliner = v),
+            new FloatField("gradeStrength", false,p -> p.gradeStrength, (p, v) -> p.gradeStrength = v),
+            new FloatField("skinTintAmount", true, p -> p.skinTintAmount, (p, v) -> p.skinTintAmount = v),
+            new FloatField("darkCircles", true, p -> p.darkCircles, (p, v) -> p.darkCircles = v),
+            new FloatField("smileLines", true, p -> p.smileLines, (p, v) -> p.smileLines = v),
+            new FloatField("highlight", true, p -> p.highlight, (p, v) -> p.highlight = v),
+            new FloatField("faceSmall", true, p -> p.faceSmall, (p, v) -> p.faceSmall = v),
+            new FloatField("cheekbone", true, p -> p.cheekbone, (p, v) -> p.cheekbone = v),
+            new FloatField("chinLength", true, p -> p.chinLength, (p, v) -> p.chinLength = v),
+            new FloatField("forehead", true, p -> p.forehead, (p, v) -> p.forehead = v),
+            new FloatField("noseLength", true, p -> p.noseLength, (p, v) -> p.noseLength = v),
+            new FloatField("mouthSize", true, p -> p.mouthSize, (p, v) -> p.mouthSize = v),
+            new FloatField("eyeDistance", true, p -> p.eyeDistance, (p, v) -> p.eyeDistance = v),
+            new FloatField("lens", true, p -> p.lens, (p, v) -> p.lens = v),
+            new FloatField("eyelashes", true, p -> p.eyelashes, (p, v) -> p.eyelashes = v),
+            new FloatField("presetIntensity", true, p -> p.presetIntensity, (p, v) -> p.presetIntensity = v),
+    };
+
+    private static final ColorField[] COLORS = {
+            new ColorField("lipColor", p -> p.lipColor, (p, c) -> p.lipColor = c),
+            new ColorField("blushColor", p -> p.blushColor, (p, c) -> p.blushColor = c),
+            new ColorField("eyeshadowColor", p -> p.eyeshadowColor, (p, c) -> p.eyeshadowColor = c),
+            new ColorField("eyelinerColor", p -> p.eyelinerColor, (p, c) -> p.eyelinerColor = c),
+            new ColorField("skinTint", p -> p.skinTint, (p, c) -> p.skinTint = c),
+            new ColorField("lensColor", p -> p.lensColor, (p, c) -> p.lensColor = c),
+            new ColorField("eyelashColor", p -> p.eyelashColor, (p, c) -> p.eyelashColor = c),
+    };
 }

@@ -128,6 +128,16 @@ p.lensColor = 0xFF4F86C6.toInt()
 beautyView.setParams(p)
 ```
 
+Or use a ready-made hero filter, or chain feature sets:
+
+```kotlin
+beautyView.setParams(HeroFilter.BRIDAL.params(0.8f))   // EVERYDAY, FAIR_GLOW, KAJAL, EID_GLAM, BRIDAL
+
+beautyView.setParams(
+    BeautyParams.natural().skinWhite(0.7f).noseSet(0.5f).eyeSet(0.6f).lipsNatural(0.5f)
+)
+```
+
 Every field is described in the [Effects reference](effects.md).
 
 ## Java

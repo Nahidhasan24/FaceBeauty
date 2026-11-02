@@ -50,7 +50,7 @@ public class BeautyPanelView extends LinearLayout {
     private final BeautyParams defaults = BeautyParams.natural();
     private Listener listener;
     private CompareListener compareListener;
-    private BeautyCatalog.Category category = BeautyCatalog.Category.LOOKS;
+    private BeautyCatalog.Category category = BeautyCatalog.Category.HERO;
     private BeautyCatalog.Item selected;
     private boolean updatingSlider;
 
@@ -132,21 +132,32 @@ public class BeautyPanelView extends LinearLayout {
         tabRow.setPadding(dp(8), dp(6), dp(8), 0);
         TextView compare = pill(context, "◐");
         tabRow.addView(compare, new LayoutParams(dp(40), dp(32)));
+        // Tabs share the width when they fit and scroll on narrow screens.
+        HorizontalScrollView tabScroll = new HorizontalScrollView(context);
+        tabScroll.setHorizontalScrollBarEnabled(false);
+        tabScroll.setFillViewport(true);
+        LinearLayout tabStrip = new LinearLayout(context);
+        tabStrip.setOrientation(HORIZONTAL);
+        tabScroll.addView(tabStrip, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
         for (BeautyCatalog.Category c : BeautyCatalog.Category.values()) {
             TextView tab = text(context, 14, TEXT_DIM);
             tab.setText(c.label);
             tab.setGravity(Gravity.CENTER);
+            tab.setSingleLine(true);
+            tab.setPadding(dp(8), 0, dp(8), 0);
             tab.setOnClickListener(v -> selectCategory(c));
             tabs.add(tab);
-            tabRow.addView(tab, new LayoutParams(0, dp(32), 1f));
+            tabStrip.addView(tab, new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32), 1f));
         }
+        tabRow.addView(tabScroll, new LayoutParams(0, dp(32), 1f));
         TextView reset = pill(context, "↺");
         reset.setOnClickListener(v -> reset());
         tabRow.addView(reset, new LayoutParams(dp(40), dp(32)));
         addView(tabRow, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         setupCompare(compare);
 
-        selectCategory(BeautyCatalog.Category.LOOKS);
+        selectCategory(BeautyCatalog.Category.HERO);
     }
 
     // ------------------------------------------------------------ API
@@ -181,6 +192,8 @@ public class BeautyPanelView extends LinearLayout {
         selected = null;
         if (c == BeautyCatalog.Category.LOOKS) {
             for (BeautyCatalog.Item i : items) if (i.isSelectedLook(params) && i.look != null) selected = i;
+        } else if (c == BeautyCatalog.Category.HERO) {
+            for (BeautyCatalog.Item i : items) if (i.isHero() && i.isActive(params)) selected = i;
         }
         for (int i = 0; i < tabs.size(); i++) {
             TextView t = tabs.get(i);

@@ -10,6 +10,7 @@ import com.facebeauty.BeautyCatalog
 import com.facebeauty.BeautyConfig
 import com.facebeauty.BeautyImageProcessor
 import com.facebeauty.BeautyParams
+import com.facebeauty.HeroFilter
 import java.io.File
 import kotlin.concurrent.thread
 
@@ -58,7 +59,10 @@ class DemoRenderActivity : ComponentActivity() {
                 noseSlim = 0.5f
             }
         },
-    )
+    ).apply {
+        // Hero looks: --es looks hero_bridal,hero_kajal
+        HeroFilter.values().forEach { hero -> put(hero.id) { hero.params() } }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

@@ -3,7 +3,7 @@
 ## `BeautyPanelView`: ready-made
 
 A TikTok/Snapchat-style panel:
-* tabs: **Filters, Skin, Reshape, Eyes, Makeup**
+* tabs: **Beauty, Filters, Skin, Reshape, Eyes, Makeup** (the tab strip scrolls on narrow screens)
 * round effect buttons, with a ring on active effects
 * one strength slider, which is two-way (−/+) for items like chin length
 * colour swatches for colour effects
@@ -56,6 +56,7 @@ prefs.edit().putFloat("smoothing", panel.params.smoothing).apply()
 Behaviour:
 * Tapping an effect that is off turns it on at a pleasant default (`Item.defaultValue`); the slider fine-tunes it.
 * Tapping a filter applies its colour grade and matching skin tone; the slider sets its strength.
+* The **Beauty** tab (opened first) holds the five [hero filters](effects.md#hero-filters) and the [feature sets](effects.md#feature-sets) (Skin white, Nose set, Eye set, Lips natural, Face V-line). Tapping a hero filter replaces the whole look; its slider is the look's intensity. Every other tab then fine-tunes it.
 * Picking a colour swatch also turns that effect on if it was off.
 
 ## `BeautyCatalog`: build your own UI
@@ -105,6 +106,7 @@ fun BeautyTab(category: BeautyCatalog.Category, params: BeautyParams, onChange: 
 | `getColor` / `setColor` | Read/write the effect colour |
 | `isActive(params)` | Effect currently on |
 | `isLook`, `look`, `isSelectedLook(params)`, `previewColor()` | Filters: the grade, whether it is applied, and a preview swatch colour |
+| `isHero()` | A whole `HeroFilter` look: `set` replaces every other effect, `get` is its intensity while it is the applied look |
 
 Other helpers: `BeautyCatalog.items(category)`, `BeautyCatalog.all()`, `BeautyCatalog.find(id)`, and the palettes `LIP_COLORS`, `BLUSH_COLORS`, `SHADOW_COLORS`, `LINER_COLORS`, `LENS_COLORS`, `LASH_COLORS`, `SKIN_TONES`.
 
