@@ -6,6 +6,13 @@
 * New: chainable feature sets on `BeautyParams`: `skinWhite`, `noseSet`, `eyeSet`, `lipsNatural`, `faceSet` (V-line).
 * New: helpers `withIntensity`, `BeautyParams.lerp`, `clearSkin` / `clearReshape` / `clearMakeup` / `clearFilter`, `toJson` / `BeautyParams.fromJson`, and `ColorGrade.lerp`.
 * New: `BeautyParams.preset` / `presetIntensity` record which hero filter a look came from.
+* Faster: the `BeautyGLView` preview renders only the newest ready frame (new `SyncedBeautyRenderer.drainLatest`). Before, every queued frame was fully rendered when landmarks arrived, but only the last one was shown.
+* Faster: no landmark wait while the face is nearly still (`BeautyConfig.stillFaceDriftPx`, default 3 px), and the model runs at `stillDetectionFps` (default 15) until the face moves. This cuts preview delay, CPU load and heat.
+* Faster: the detection readback in the synced pipeline is asynchronous on GLES3 (PBO + fence) instead of a blocking `glReadPixels`.
+* Faster: the colour look is no longer re-keyed with `String.format` on every frame, and live pipelines bake a new LUT on a worker thread, so dragging a look or intensity slider no longer stutters.
+* Faster: the composite shader skips the skin classifier, whitening, skin tone and the deviation fetch outside the face.
+* Better look: whitening lifts lightness and keeps hue and chroma, so brown and olive skin brightens without going grey or ashy.
+* Better look: smoothing puts back a little pore-scale texture (clamped, so blemishes stay removed) instead of leaving skin plastic.
 * `BeautyPanelView`: new first tab, **Beauty**, with the hero filters and feature sets. The panel now opens on it, and the tab strip scrolls on narrow screens. `BeautyCatalog.Category.HERO` and `Item.isHero()` were added for custom UIs.
 
 ## 1.0.1

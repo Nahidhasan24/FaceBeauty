@@ -10,6 +10,9 @@ import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * GPU beauty pipeline. All methods except {@link #setParams} / {@link #setFaces} must run on the
@@ -99,9 +102,26 @@ public final class BeautyRenderer {
     private int pbo;
     private int pboSize;
     private boolean readPending;
+    /** GPU fence after the async readback (GLES3); 0 if none. */
+    private long readFence;
     private int readW;
     private int readH;
     private long readTimeNs;
+
+    // Colour look. The LUT is baked off the GL thread for live pipelines (asyncLut).
+    private static final ExecutorService LUT_BAKER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "BeautyLut");
+        t.setDaemon(true);
+        return t;
+    });
+    boolean asyncLut;
+    private BeautyParams lutParams;
+    private Object lutWanted;
+    private Object lutRequested;
+    private boolean lutShown;
+    private volatile Object lutBakeTarget;
+    /** {key, Bitmap} handed from the baker thread to the GL thread. */
+    private final AtomicReference<Object[]> lutBaked = new AtomicReference<>();
 
     // Face state.
     private float[][] faces = new float[0][];
@@ -137,6 +157,8 @@ public final class BeautyRenderer {
     public BeautyRenderer(BeautyConfig config, FaceTracker tracker) {
         this.config = config;
         this.tracker = tracker;
+        // Live preview: never stall a frame on baking a colour look. Stills bake inline.
+        this.asyncLut = tracker != null;
     }
 
     /** Thread-safe; the params are copied. */
@@ -171,13 +193,45 @@ public final class BeautyRenderer {
         GLES20.glBindTexture(target, 0);
     }
 
-    /** Feeds the landmark model from an arbitrary texture (used by the synced pipeline). */
+    /**
+     * Feeds the landmark model from an arbitrary texture (used by the synced pipeline). On GLES3
+     * the pixels come back asynchronously; {@link #pollReadback} hands them to the model.
+     */
     void feedTracker(FaceTracker t, int texture, boolean oes, float[] texMatrix, int inW, int inH, long timeNs) {
         int target = oes ? GLES11Ext.GL_TEXTURE_EXTERNAL_OES : GLES20.GL_TEXTURE_2D;
         GLES20.glDisable(GLES20.GL_BLEND);
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
-        feedTracker(t, texture, target, oes ? 1 : 0, texMatrix, inW, inH, timeNs, true);
+        feedTracker(t, texture, target, oes ? 1 : 0, texMatrix, inW, inH, timeNs, false);
         GLES20.glBindTexture(target, 0);
+    }
+
+    /**
+     * Completes an async detection readback once the GPU has finished it (never blocks).
+     *
+     * @return true while a readback is still in flight
+     */
+    boolean pollReadback(FaceTracker t) {
+        if (!readPending) return false;
+        if (readFence != 0) {
+            int r = GLES30.glClientWaitSync(readFence, 0, 0);
+            if (r == GLES30.GL_TIMEOUT_EXPIRED) return true;
+            GLES30.glDeleteSync(readFence);
+            readFence = 0;
+        }
+        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, pbo);
+        Buffer mapped = GLES30.glMapBufferRange(GLES30.GL_PIXEL_PACK_BUFFER, 0, readW * readH * 4,
+                GLES30.GL_MAP_READ_BIT);
+        boolean ok = mapped instanceof ByteBuffer;
+        if (ok) {
+            readBuf.clear();
+            readBuf.put((ByteBuffer) mapped);
+            readBuf.flip();
+        }
+        GLES30.glUnmapBuffer(GLES30.GL_PIXEL_PACK_BUFFER);
+        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0);
+        readPending = false;
+        if (ok) t.submit(readBuf, readW, readH, readTimeNs);
+        return false;
     }
 
     /** Creates GL objects. Call once the context is current (again after a context loss). */
@@ -197,9 +251,13 @@ public final class BeautyRenderer {
         regions.framebuffer = 0;
         makeupTex = regionTex = meshIbo = lutTex = 0;
         lutKey = null;
+        lutParams = null;
+        lutRequested = null;
+        lutShown = false;
         gridVbo = gridIbo = 0;
         gridInW = gridInH = 0;
         pbo = 0;
+        readFence = 0;
         readPending = false;
         glReady = true;
     }
@@ -311,20 +369,8 @@ public final class BeautyRenderer {
     private void feedTracker(FaceTracker t, int texture, int target, int v, float[] texMatrix, int inW, int inH, long now,
                              boolean syncRead) {
         if (readPending) {
-            // Finish last frame's async readback: by now the GPU is done, so mapping won't stall.
-            GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, pbo);
-            Buffer mapped = GLES30.glMapBufferRange(GLES30.GL_PIXEL_PACK_BUFFER, 0, readW * readH * 4,
-                    GLES30.GL_MAP_READ_BIT);
-            boolean ok = mapped instanceof ByteBuffer;
-            if (ok) {
-                readBuf.clear();
-                readBuf.put((ByteBuffer) mapped);
-                readBuf.flip();
-            }
-            GLES30.glUnmapBuffer(GLES30.GL_PIXEL_PACK_BUFFER);
-            GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0);
-            readPending = false;
-            if (ok) t.submit(readBuf, readW, readH, readTimeNs);
+            // Finish the earlier async readback once the GPU is done with it (fence-checked).
+            pollReadback(t);
             return;
         }
         if (!t.isIdle()) return;
@@ -371,6 +417,9 @@ public final class BeautyRenderer {
             }
             GLES30.glReadPixels(0, 0, dw, dh, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, 0);
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0);
+            // Kick the GPU now so the copy is usually finished by the end of this frame.
+            readFence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+            GLES20.glFlush();
             readPending = true;
             readW = dw;
             readH = dh;
@@ -1001,7 +1050,7 @@ public final class BeautyRenderer {
         bindTexture(5, GLES20.GL_TEXTURE_2D, lutTex);
         prog.set1i("uLut", 5);
         prog.set4f("uLutP", lutP[0], lutP[1], lutP[2], lutP[3]);
-        prog.set1f("uGrade", lutKey != null ? clamp01(p.gradeStrength) : 0f);
+        prog.set1f("uGrade", lutShown ? clamp01(p.gradeStrength) : 0f);
 
         if (opCount > 0) {
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, gridVbo);
@@ -1105,30 +1154,72 @@ public final class BeautyRenderer {
         return (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
     }
 
-    /** Uploads the colour look when it changes: a custom LUT bitmap, or a baked {@link ColorGrade}. */
+    /**
+     * Keeps the colour look in sync with the params: a custom LUT bitmap, or a baked
+     * {@link ColorGrade}. The params object is immutable (copied in setParams), so the key is only
+     * recomputed when it changes. With {@link #asyncLut} a new grade is baked on a worker thread
+     * while the previous look stays on screen, so dragging a slider never stalls rendering.
+     */
     private void updateLut(BeautyParams p) {
-        Object key = p.lut != null ? p.lut : (p.grade != null ? p.grade.key() : null);
+        if (p != lutParams) {
+            lutParams = p;
+            lutWanted = p.lut != null ? p.lut : (p.grade != null ? p.grade.key() : null);
+            lutBakeTarget = lutWanted;
+        }
+        Object key = lutWanted;
         if (key == null) {
-            lutKey = null;
+            lutShown = false;
+            lutRequested = null;
             return;
         }
-        if (key.equals(lutKey)) return;
-        android.graphics.Bitmap bmp = p.lut != null ? p.lut : p.grade.bake();
+        if (key.equals(lutKey)) {
+            lutShown = true;
+            return;
+        }
+        if (p.lut != null || !asyncLut) {
+            android.graphics.Bitmap bmp = p.lut != null ? p.lut : p.grade.bake();
+            uploadLut(bmp, key);
+            if (bmp != p.lut) bmp.recycle();
+            return;
+        }
+        Object[] baked = lutBaked.getAndSet(null);
+        if (baked != null) {
+            android.graphics.Bitmap bmp = (android.graphics.Bitmap) baked[1];
+            if (key.equals(baked[0])) {
+                uploadLut(bmp, key);
+                bmp.recycle();
+                return;
+            }
+            bmp.recycle();
+        }
+        if (!key.equals(lutRequested)) {
+            lutRequested = key;
+            ColorGrade grade = p.grade;
+            LUT_BAKER.execute(() -> {
+                if (!key.equals(lutBakeTarget)) return; // superseded while queued
+                Object[] prev = lutBaked.getAndSet(new Object[]{key, grade.bake()});
+                if (prev != null) ((android.graphics.Bitmap) prev[1]).recycle();
+            });
+        }
+        // Until the bake lands the previous look (if any) stays on screen.
+    }
+
+    private void uploadLut(android.graphics.Bitmap bmp, Object key) {
         int w = bmp.getWidth(), h = bmp.getHeight();
         int n = Math.round((float) Math.cbrt((double) w * h));
         if (n < 2 || n * n * n != w * h || w % n != 0) {
             android.util.Log.w("BeautyRenderer", "Unsupported LUT size " + w + "x" + h);
-            lutKey = null;
+            lutShown = false;
             return;
         }
         GlUtil.deleteTexture(lutTex);
         lutTex = GlUtil.createTexture(bmp);
-        if (bmp != p.lut) bmp.recycle();
         lutP[0] = n;
         lutP[1] = w / n;
         lutP[2] = 1f / w;
         lutP[3] = 1f / h;
         lutKey = key;
+        lutShown = true;
     }
 
     private void drawQuad() {
@@ -1166,6 +1257,15 @@ public final class BeautyRenderer {
         if (meshIbo != 0) GLES20.glDeleteBuffers(1, new int[]{meshIbo}, 0);
         makeupTex = regionTex = lutTex = meshIbo = 0;
         lutKey = null;
+        lutParams = null;
+        lutRequested = null;
+        lutShown = false;
+        lutBakeTarget = null;
+        Object[] baked = lutBaked.getAndSet(null);
+        if (baked != null) ((android.graphics.Bitmap) baked[1]).recycle();
+        if (readFence != 0) GLES30.glDeleteSync(readFence);
+        readFence = 0;
+        readPending = false;
         tmp.release();
         mean.release();
         dev.release();

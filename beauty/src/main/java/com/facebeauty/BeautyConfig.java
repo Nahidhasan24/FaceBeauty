@@ -38,6 +38,19 @@ public final class BeautyConfig {
      * ready, at most this long. Higher = effects stay aligned even when the model is slow.
      */
     public int maxSyncDelayMs = 250;
+    /**
+     * Video pipelines hold a frame for its own landmarks only while that matters: if the face is
+     * expected to have moved less than this many pixels since the newest landmarks were taken, the
+     * frame is drawn right away with them. Removes most of the preview delay while the face is
+     * fairly still. 0 = always wait (strict sync).
+     */
+    public float stillFaceDriftPx = 3f;
+    /**
+     * Landmark-model runs per second while the face holds still (or no face is visible); it runs
+     * at full speed as soon as the face moves. Cuts CPU load and heat, so the frame rate holds up
+     * in long sessions. 0 = no cap.
+     */
+    public int stillDetectionFps = 15;
     /** Asset path of the MediaPipe face landmarker bundle. */
     public String modelAssetPath = "face_landmarker.task";
     /**

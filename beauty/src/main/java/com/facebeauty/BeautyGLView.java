@@ -285,7 +285,8 @@ public class BeautyGLView extends GLSurfaceView {
                 lastFrameTs = ts;
                 r.submit(inputTex, true, texMatrix, inW, inH, ts, displayTarget, onFrame);
             }
-            r.drain(displayTarget, onFrame, false);
+            // Only the newest ready frame can reach the screen; older ready ones are skipped.
+            r.drainLatest(displayTarget, onFrame);
 
             screen.framebuffer = 0;
             screen.width = surfaceW;
@@ -306,6 +307,8 @@ public class BeautyGLView extends GLSurfaceView {
                 pendingCapture = null;
                 capture(r, cb, inW, inH);
             }
+            // The detection copy issued during submit has usually finished on the GPU by now.
+            r.pollTracker();
         }
 
         /** Saves the frame currently on screen, at camera resolution. */

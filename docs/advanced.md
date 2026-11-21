@@ -4,7 +4,7 @@
 
 1. **Copy** the camera texture into a small GPU queue (one blit).
 2. **Detect.** When the face model is idle, a 320–512 px copy of the newest queued frame goes to MediaPipe Face Landmarker (478 points) on a background thread. In VIDEO mode it tracks between frames instead of re-detecting.
-3. **Wait** until landmarks for a queued frame's own moment exist: exact for frames the model saw, linearly interpolated between the detections before and after for the rest. A frame never waits longer than `maxSyncDelayMs`.
+3. **Wait** until landmarks for a queued frame's own moment exist: exact for frames the model saw, linearly interpolated between the detections before and after for the rest. A frame never waits longer than `maxSyncDelayMs`. While the face is nearly still (expected drift under `stillFaceDriftPx`, 3 px by default), the wait is skipped and the frame is drawn at once with the newest landmarks. The model then also runs at only `stillDetectionFps` (15 by default) until the face moves again, which saves CPU and keeps the phone from heating up. Set either field to 0 for strict sync or an uncapped model.
 4. **Render** that frame with its landmarks:
    * region masks (skin, lips, eyes, mouth) rasterized from landmark polygons;
    * makeup and retouch maps drawn on the 468-vertex face mesh;
@@ -32,6 +32,8 @@ All fields are public, so you can tune them:
 ```kotlin
 val config = BeautyConfig.forTier(BeautyConfig.Tier.MEDIUM).apply {
     maxSyncDelayMs = 200
+    stillFaceDriftPx = 3f      // draw without waiting while the face holds still; 0 = always wait
+    stillDetectionFps = 15     // model rate while still; 0 = run flat out
     useGpuDelegate = false     // CPU is usually best: the GPU is busy with the effects and encoder
 }
 ```
@@ -70,6 +72,8 @@ synced.drain(target, output, false)
 
 // Shutdown: synced.drain(target, output, true); synced.release(); tracker.close()
 ```
+
+For an on-screen preview, call `synced.drainLatest(target, output)` instead of `drain`. It draws only the newest ready frame and drops older ready ones, which would be overwritten before reaching the screen. Keep `drain` for recording and calls, where every frame must be delivered.
 
 The texture you pass to `submit` is copied immediately. If something else can overwrite it right after (for example a camera in another context), call `glFinish()` before letting it go. `BeautyVideoProcessor` does this.
 
