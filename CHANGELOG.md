@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0
+
+* Changed: `BeautyPanelView` now opens in a **simple mode** by default (`BeautyPanelView.Mode.SIMPLE`): Beauty Level (0-100, moves every effect together) plus Smooth Skin, Skin Tone, Face Slim, Big Eyes, Nose Slim, Bright Eyes and Teeth Whitening. Each slider is capped so 100 stays natural, and ↺ restores Beauty Level 60 with everything else off. The previous tabbed panel is `setMode(Mode.FULL)`. New: `BeautyCatalog.Category.SIMPLE`, `BeautyCatalog.beautyLevel` / `applyBeautyLevel` / `beautyLevelOf`, `BEAUTY_LEVEL`, `DEFAULT_BEAUTY_LEVEL`.
+* Fixed (`beauty-livekit`): `BeautyVideoProcessor` frame geometry. Processed frames now keep the camera frame's buffer size and rotation, the same as pass-through frames, instead of being pre-rotated upright with rotation 0. Turning an effect on or off, or hold-to-compare, no longer changes the encoder input size (no hardware-encoder re-initialisation), and simulcast layer widths stay 16-aligned (1280/640/320 instead of 720/360/180 for a 1280x720 camera). Opt out with `setPreserveOrientation(false)`. No extra GPU pass: the rotation is applied in the final draw (`BeautyRenderer.Target.rotation`).
+* Fixed (`beauty-livekit`): the pass-through path could throw a `NullPointerException` if the sink was cleared mid-frame.
+* Fixed (`beauty-livekit`): `dispose()` waits at most 2 s for the GL thread instead of indefinitely (it runs on the main thread at room exit); a pending frame is released exactly once.
+* Faster: no per-frame allocations in the synced pipeline's landmark interpolation (`LandmarkInterpolator`), the processor's texture matrix, or its frame hand-off.
+* New: `BeautyRenderer.Target.rotation` (0/90/180/270) for writing into sensor-oriented targets.
+* Tests: JVM unit tests (placement math, rotation contract, interpolation reuse, frame geometry) and a device test, `BeautyVideoProcessorGeometryTest` (`./gradlew :beauty-livekit:connectedDebugAndroidTest`), which checks the output geometry for every rotation and logs capture-to-output latency p50/p95/p99.
+
 ## 1.1.0
 
 * New: `HeroFilter`, five complete looks tuned for South Asian (Bangladeshi) taste and skin tones: `EVERYDAY`, `FAIR_GLOW`, `KAJAL`, `EID_GLAM`, `BRIDAL`. `HeroFilter.BRIDAL.params()` gives the full look and `params(0.6f)` a weaker one.
