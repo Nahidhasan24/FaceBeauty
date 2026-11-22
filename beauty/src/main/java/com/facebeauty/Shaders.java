@@ -43,13 +43,18 @@ final class Shaders {
             + "}\n";
 
     /** Draws a finished frame onto the screen with crop/letterbox, mirror and flip. */
+    // uPosXform: upright placement (scale.xy, offset.zw). uPosRot: 2x2 output rotation, columns
+    // (xy, zw), applied after placement so an upright image can be written into a sensor-oriented
+    // buffer (see BeautyRenderer.Target#rotation). Identity is (1, 0, 0, 1).
     static final String PRESENT_VS = ""
             + "attribute vec2 aPos;\n"
             + "uniform vec4 uPosXform;\n"
+            + "uniform vec4 uPosRot;\n"
             + "varying vec2 vUv;\n"
             + "void main() {\n"
             + "  vUv = aPos;\n"
-            + "  gl_Position = vec4((aPos * 2.0 - 1.0) * uPosXform.xy + uPosXform.zw, 0.0, 1.0);\n"
+            + "  vec2 p = (aPos * 2.0 - 1.0) * uPosXform.xy + uPosXform.zw;\n"
+            + "  gl_Position = vec4(mat2(uPosRot.xy, uPosRot.zw) * p, 0.0, 1.0);\n"
             + "}\n";
 
     static final String PRESENT_FS = FRAG_PRECISION
@@ -175,6 +180,7 @@ final class Shaders {
             + "#define MAX_OPS " + MAX_OPS + "\n"
             + "attribute vec2 aPos;\n"
             + "uniform vec4 uPosXform;\n"
+            + "uniform vec4 uPosRot;\n"
             + "uniform vec2 uWarpSize;\n"
             + "uniform int uOpCount;\n"
             + "uniform vec4 uOpA[MAX_OPS];\n" // center.xy, 1/r^2, scale
@@ -190,7 +196,8 @@ final class Shaders {
             + "    q -= (t * t) * (a.w * d + uOpB[i].xy);\n"
             + "  }\n"
             + "  vUv = q / uWarpSize;\n"
-            + "  gl_Position = vec4((aPos * 2.0 - 1.0) * uPosXform.xy + uPosXform.zw, 0.0, 1.0);\n"
+            + "  vec2 p = (aPos * 2.0 - 1.0) * uPosXform.xy + uPosXform.zw;\n"
+            + "  gl_Position = vec4(mat2(uPosRot.xy, uPosRot.zw) * p, 0.0, 1.0);\n"
             + "}\n";
 
     /** Everything else, in one full-resolution pass. */

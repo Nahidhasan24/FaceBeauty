@@ -132,7 +132,10 @@ The full screen is in the sample: [`LiveKitJavaActivity.java`](../app/src/main/j
 | `getFps()`, `getInputFps()`, `getFrameMs()`, `getDetectionMs()`, `getQueuedFrames()`, `hasFace()` | Live stats |
 | `getTrackerError()` | Last face-model error. Some phones hide logs from release apps |
 | `allowDropping` | `true` = skip frames WebRTC would drop anyway (saves power when unpublished) |
-| `dispose()` | Release everything, after stopping the track |
+| `isPreserveOrientation` / `setPreserveOrientation(false)` | Default `true`: processed frames keep the camera frame's buffer size and rotation (see below). `false` = legacy upright output |
+| `dispose()` | Release everything, after stopping the track. Waits at most 2 s for the GL thread |
+
+**Frame geometry.** A processed frame has the same buffer size and rotation metadata as the camera frame it came from, exactly like a pass-through frame (effects are computed upright and written back in sensor orientation). The encoder therefore never sees the size change when an effect is switched on or off or during hold-to-compare, which would re-initialise hardware encoders, and the simulcast layer sizes LiveKit computed for the camera size stay as configured. Before this, processed frames were pre-rotated portrait frames with rotation 0: a 1280x720 camera produced 720/360/180-pixel-wide encoder layers with an effect on (1280/640/320 without), and widths that are not multiples of 16 are known to corrupt the output of some hardware H.264 encoders.
 
 How it works:
 1. Camera frames arrive as GPU textures and never touch the CPU.

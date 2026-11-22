@@ -12,6 +12,11 @@ android {
         consumerProguardFiles("consumer-rules.pro")
     }
 
+    // Pure-Java unit tests (placement math, landmark interpolation); Android stubs return defaults.
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -59,4 +64,5 @@ tasks.named("preBuild") { dependsOn(downloadFaceModel) }
 
 dependencies {
     implementation(libs.mediapipe.tasks.vision)
+    testImplementation(libs.junit)
 }

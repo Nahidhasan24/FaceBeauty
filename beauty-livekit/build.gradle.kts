@@ -9,6 +9,13 @@ android {
 
     defaultConfig {
         minSdk = 24
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // JVM tests cover the pure geometry rules; GPU behaviour is covered by androidTest
+    // (BeautyVideoProcessorGeometryTest, needs a device or emulator).
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 
     compileOptions {
@@ -29,6 +36,13 @@ dependencies {
     compileOnly(libs.livekit.android)
     // BeautyLiveKit calls LiveKit's suspend functions; coroutines come with LiveKit at runtime.
     compileOnly(libs.kotlinx.coroutines.android)
+
+    testImplementation(libs.junit)
+    // Device tests run the real WebRTC classes, so LiveKit is bundled into the test APK only.
+    androidTestImplementation(libs.livekit.android)
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
 }
 
 afterEvaluate {

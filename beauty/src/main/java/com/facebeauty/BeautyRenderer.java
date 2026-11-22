@@ -42,6 +42,13 @@ public final class BeautyRenderer {
         /** Draw upside down, so glReadPixels returns rows top-down. */
         public boolean flipY;
         public ScaleType scaleType = ScaleType.FILL;
+        /**
+         * Clockwise rotation (0, 90, 180 or 270) a consumer will apply to this target to show it
+         * upright, as in WebRTC's {@code VideoFrame#getRotation()}. The upright result is written
+         * rotated by the inverse, so {@link #width} x {@link #height} are the buffer (sensor) size,
+         * not the upright size. 0 draws upright, exactly as before.
+         */
+        public int rotation;
     }
 
     private static final float FADE_IN_S = 0.12f;
@@ -943,19 +950,58 @@ public final class BeautyRenderer {
         drawQuad();
     }
 
-    /** Output placement: centre-crop or letterbox, mirror, flip. */
-    private static void setPlacement(GlProgram prog, int inW, int inH, Target out) {
+    /** Output placement: centre-crop or letterbox, mirror, flip, output rotation. */
+    private void setPlacement(GlProgram prog, int inW, int inH, Target out) {
+        placement(inW, inH, out.width, out.height, out.scaleType, out.mirror, out.flipY, out.rotation,
+                placementScratch);
+        float[] p = placementScratch;
+        prog.set4f("uPosXform", p[0], p[1], p[2], p[3]);
+        prog.set4f("uPosRot", p[4], p[5], p[6], p[7]);
+    }
+
+    private final float[] placementScratch = new float[8];
+
+    /**
+     * Pure placement math (unit-tested): writes {@code uPosXform} (scale x/y, offset x/y) into
+     * {@code dst[0..3]} and the column-major 2x2 {@code uPosRot} into {@code dst[4..7]}.
+     *
+     * <p>Aspect fitting is done in the upright frame: for 90/270 the target is {@code outW x outH}
+     * in buffer orientation, i.e. {@code outH x outW} once the consumer rotates it. The rotation
+     * maps an upright clip-space point p to R(rotation) * p, the same transform WebRTC applies from
+     * upright texture coordinates to buffer coordinates (VideoFrameDrawer / Matrix#preRotate), so
+     * a consumer that rotates the buffer by {@code rotation} clockwise sees the image upright.
+     */
+    static void placement(int inW, int inH, int outW, int outH, ScaleType scaleType, boolean mirror,
+                          boolean flipY, int rotation, float[] dst) {
+        int rot = ((rotation % 360) + 360) % 360;
+        boolean swap = rot == 90 || rot == 270;
         float inAspect = inW / (float) inH;
-        float outAspect = out.width / (float) out.height;
+        float outAspect = swap ? outH / (float) outW : outW / (float) outH;
         float scaleX = 1f, scaleY = 1f;
-        if ((inAspect > outAspect) == (out.scaleType == ScaleType.FILL)) {
+        if ((inAspect > outAspect) == (scaleType == ScaleType.FILL)) {
             scaleX = inAspect / outAspect;
         } else {
             scaleY = outAspect / inAspect;
         }
-        if (out.mirror) scaleX = -scaleX;
-        if (out.flipY) scaleY = -scaleY;
-        prog.set4f("uPosXform", scaleX, scaleY, 0f, 0f);
+        if (mirror) scaleX = -scaleX;
+        if (flipY) scaleY = -scaleY;
+        dst[0] = scaleX;
+        dst[1] = scaleY;
+        dst[2] = 0f;
+        dst[3] = 0f;
+        // Exact values for multiples of 90 (no float noise from Math.cos/sin).
+        float c, s;
+        switch (rot) {
+            case 90: c = 0f; s = 1f; break;
+            case 180: c = -1f; s = 0f; break;
+            case 270: c = 0f; s = -1f; break;
+            default: c = 1f; s = 0f; break;
+        }
+        // mat2(col0, col1) with col0 = (c, s), col1 = (-s, c)  =>  [c -s; s c].
+        dst[4] = c;
+        dst[5] = s;
+        dst[6] = -s;
+        dst[7] = c;
     }
 
     /** Draws an already-finished upright frame (2D texture) into {@code out}. */

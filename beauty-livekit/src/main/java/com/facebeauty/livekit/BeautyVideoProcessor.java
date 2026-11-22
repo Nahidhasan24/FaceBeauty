@@ -16,10 +16,11 @@ import com.facebeauty.FaceTracker;
 import com.facebeauty.SyncedBeautyRenderer;
 
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import livekit.org.webrtc.EglBase;
-import livekit.org.webrtc.RendererCommon;
 import livekit.org.webrtc.SurfaceTextureHelper;
 import livekit.org.webrtc.VideoFrame;
 import livekit.org.webrtc.VideoProcessor;
@@ -41,10 +42,20 @@ import livekit.org.webrtc.VideoSink;
  * original capture timestamp. Makeup and lipstick therefore stay locked to the face even though
  * the landmark model is slower than the camera; the price is a short constant delay
  * ({@link BeautyConfig#maxSyncDelayMs} at most). An unfiltered frame is never sent while enabled.
+ *
+ * <p><b>Frame geometry.</b> By default ({@link #setPreserveOrientation}) every output frame has
+ * the same buffer size and rotation as the camera frame it came from, whether it was processed
+ * or passed through. Effects are computed upright internally and written back in sensor
+ * orientation with WebRTC's rotation metadata, like WebRTC's own camera capturers. This keeps
+ * the encoder input stable: turning an effect on or off, or hold-to-compare, does not change the
+ * frame size (which makes hardware encoders re-initialise) and does not turn a landscape buffer
+ * into a portrait one (which changes the simulcast layer sizes the publisher configured).
  */
 public final class BeautyVideoProcessor implements VideoProcessor {
 
     private static final String TAG = "BeautyVideoProcessor";
+    /** Longest {@link #dispose()} waits for the GL thread before giving up (and leaking). */
+    private static final long DISPOSE_TIMEOUT_MS = 2000;
 
     private final BeautyConfig config;
     private final FaceTracker tracker;
@@ -52,10 +63,12 @@ public final class BeautyVideoProcessor implements VideoProcessor {
     private final Handler glHandler;
     private final SurfaceTextureHelper output;
     private final AtomicBoolean busy = new AtomicBoolean(false);
+    private final FrameGeometry.RotationLog rotations = new FrameGeometry.RotationLog(32);
 
     private volatile VideoSink sink;
     private volatile BeautyParams params = BeautyParams.natural();
     private volatile boolean enabled = true;
+    private volatile boolean preserveOrientation = true;
     private volatile boolean disposed;
     private volatile float fps;
     private volatile float inputFps;
@@ -70,6 +83,15 @@ public final class BeautyVideoProcessor implements VideoProcessor {
      */
     public volatile boolean allowDropping;
 
+    // Handed from the capture thread to the GL thread; at most one in flight (guarded by busy).
+    // getAndSet(null) on every consumer, so exactly one side (GL thread or dispose) releases it.
+    private final AtomicReference<VideoFrame> pending = new AtomicReference<>();
+    private final Runnable processPending = () -> {
+        VideoFrame f = pending.getAndSet(null);
+        if (f != null) process(f);
+    };
+    private final Runnable drainReadyTask = this::drainReady;
+
     // GL thread only.
     private EglBase egl;
     private SyncedBeautyRenderer synced;
@@ -77,8 +99,12 @@ public final class BeautyVideoProcessor implements VideoProcessor {
     private final SyncedBeautyRenderer.Output swap = this::onFrameRendered;
     private final Matrix rotation = new Matrix();
     private final Matrix texMatrix = new Matrix();
+    private final float[] matrixValues = new float[9];
+    private final float[] glMatrix = new float[16];
+    private final int[] geometry = new int[3];
     private int outW;
     private int outH;
+    private int outRotation;
     private boolean warnedNonTexture;
     private int frames;
     private long fpsStartMs;
@@ -113,6 +139,20 @@ public final class BeautyVideoProcessor implements VideoProcessor {
 
     public boolean isEnabled() {
         return enabled;
+    }
+
+    /**
+     * True (default): processed frames keep the camera frame's buffer size and rotation (see the
+     * class docs). False: legacy behaviour, processed frames are pre-rotated upright with rotation
+     * 0, so their geometry differs from pass-through frames. Thread-safe; applies from the next
+     * frame (queued frames are flushed with the old geometry first).
+     */
+    public void setPreserveOrientation(boolean preserve) {
+        preserveOrientation = preserve;
+    }
+
+    public boolean isPreserveOrientation() {
+        return preserveOrientation;
     }
 
     /** Frames per second actually processed and sent. */
@@ -159,10 +199,7 @@ public final class BeautyVideoProcessor implements VideoProcessor {
     public void onCapturerStarted(boolean started) {
         if (!started || disposed) return;
         output.stopListening();
-        output.startListening(frame -> {
-            VideoSink s = sink;
-            if (s != null) s.onFrame(frame);
-        });
+        output.startListening(this::deliverProcessed);
     }
 
     @Override
@@ -203,9 +240,33 @@ public final class BeautyVideoProcessor implements VideoProcessor {
         // deliver a new frame until we release the current one anyway.
         if (!busy.compareAndSet(false, true)) return;
         frame.retain();
-        if (!glHandler.post(() -> process(frame))) {
-            frame.release();
+        pending.set(frame);
+        if (!glHandler.post(processPending)) {
+            VideoFrame f = pending.getAndSet(null);
+            if (f != null) f.release();
             busy.set(false);
+        }
+    }
+
+    /**
+     * Output SurfaceTexture thread: forwards a processed frame, tagged with the rotation it was
+     * drawn for. SurfaceTextureHelper itself always reports rotation 0.
+     */
+    private void deliverProcessed(VideoFrame frame) {
+        VideoSink s = sink;
+        if (s == null) return;
+        int rot = rotations.lookup(frame.getTimestampNs());
+        if (rot == frame.getRotation()) {
+            s.onFrame(frame);
+            return;
+        }
+        VideoFrame.Buffer buffer = frame.getBuffer();
+        buffer.retain();
+        VideoFrame tagged = new VideoFrame(buffer, rot, frame.getTimestampNs());
+        try {
+            s.onFrame(tagged);
+        } finally {
+            tagged.release();
         }
     }
 
@@ -230,26 +291,38 @@ public final class BeautyVideoProcessor implements VideoProcessor {
         boolean released = false;
         try {
             if (disposed || egl == null) return;
+            VideoFrame.TextureBuffer buffer = (VideoFrame.TextureBuffer) frame.getBuffer();
+            // Upright size: what the effects are computed at (landmarks need an upright face).
             int w = frame.getRotatedWidth();
             int h = frame.getRotatedHeight();
-            if (w != outW || h != outH || !egl.hasSurface()) {
+            FrameGeometry.output(buffer.getWidth(), buffer.getHeight(), frame.getRotation(),
+                    preserveOrientation, geometry);
+            int ow = geometry[0];
+            int oh = geometry[1];
+            int orot = geometry[2];
+            if (ow != outW || oh != outH || orot != outRotation || !egl.hasSurface()) {
                 if (synced != null && egl.hasSurface()) {
+                    // Flush queued frames with the geometry they were captured with.
                     egl.makeCurrent();
                     synced.drain(target, swap, true);
                 }
-                output.setTextureSize(w, h);
-                if (egl.hasSurface()) egl.releaseSurface();
-                egl.createSurface(output.getSurfaceTexture());
-                outW = w;
-                outH = h;
+                if (ow != outW || oh != outH || !egl.hasSurface()) {
+                    output.setTextureSize(ow, oh);
+                    if (egl.hasSurface()) egl.releaseSurface();
+                    egl.createSurface(output.getSurfaceTexture());
+                }
+                outW = ow;
+                outH = oh;
+                outRotation = orot;
             }
             egl.makeCurrent();
             target.framebuffer = 0;
-            target.width = w;
-            target.height = h;
+            target.width = ow;
+            target.height = oh;
+            target.rotation = orot;
             if (synced == null) {
                 synced = new SyncedBeautyRenderer(config, tracker, config.maxSyncDelayMs,
-                        () -> glHandler.post(this::drainReady));
+                        () -> glHandler.post(drainReadyTask));
                 synced.setParams(params);
                 synced.init();
             }
@@ -257,23 +330,14 @@ public final class BeautyVideoProcessor implements VideoProcessor {
             if (!enabled) {
                 // Pass-through: flush queued (filtered) frames first so timestamps stay in order.
                 synced.drain(target, swap, true);
-                sink.onFrame(frame);
+                VideoSink s = sink;
+                if (s != null) s.onFrame(frame);
                 return;
             }
 
-            // Upright uv -> texture coords: undo the frame rotation, then the buffer's own
-            // transform (same math as WebRTC's VideoFrameDrawer).
-            VideoFrame.TextureBuffer buffer = (VideoFrame.TextureBuffer) frame.getBuffer();
-            rotation.reset();
-            rotation.preTranslate(0.5f, 0.5f);
-            rotation.preRotate(frame.getRotation());
-            rotation.preTranslate(-0.5f, -0.5f);
-            texMatrix.set(buffer.getTransformMatrix());
-            texMatrix.preConcat(rotation);
-            float[] glMatrix = RendererCommon.convertMatrixFromAndroidGraphicsMatrix(texMatrix);
-
             synced.submit(buffer.getTextureId(), buffer.getType() == VideoFrame.TextureBuffer.Type.OES,
-                    glMatrix, w, h, frame.getTimestampNs(), target, swap);
+                    uprightTexMatrix(buffer, frame.getRotation()), w, h, frame.getTimestampNs(),
+                    target, swap);
             // The camera reuses this buffer once released; make sure our copy has executed.
             GLES20.glFinish();
             frame.release();
@@ -292,6 +356,28 @@ public final class BeautyVideoProcessor implements VideoProcessor {
         }
     }
 
+    /**
+     * Upright uv -> texture coords: undo the frame rotation, then the buffer's own transform (same
+     * math as WebRTC's VideoFrameDrawer and RendererCommon#convertMatrixFromAndroidGraphicsMatrix),
+     * into a reused array. The result is consumed immediately by {@link SyncedBeautyRenderer#submit}.
+     */
+    private float[] uprightTexMatrix(VideoFrame.TextureBuffer buffer, int frameRotation) {
+        rotation.reset();
+        rotation.preTranslate(0.5f, 0.5f);
+        rotation.preRotate(frameRotation);
+        rotation.preTranslate(-0.5f, -0.5f);
+        texMatrix.set(buffer.getTransformMatrix());
+        texMatrix.preConcat(rotation);
+        float[] v = matrixValues;
+        texMatrix.getValues(v);
+        float[] m = glMatrix;
+        m[0] = v[0]; m[1] = v[3]; m[2] = 0f; m[3] = v[6];
+        m[4] = v[1]; m[5] = v[4]; m[6] = 0f; m[7] = v[7];
+        m[8] = 0f;   m[9] = 0f;   m[10] = 1f; m[11] = 0f;
+        m[12] = v[2]; m[13] = v[5]; m[14] = 0f; m[15] = v[8];
+        return m;
+    }
+
     /** New landmarks arrived: draw any queued frames they unblock. */
     private void drainReady() {
         if (disposed || egl == null || synced == null || !egl.hasSurface()) return;
@@ -304,6 +390,8 @@ public final class BeautyVideoProcessor implements VideoProcessor {
     }
 
     private void onFrameRendered(long timestampNs) {
+        // Before the swap: the output thread may deliver this frame as soon as it is queued.
+        rotations.record(timestampNs, target.rotation);
         egl.swapBuffers(timestampNs);
         long now = SystemClock.uptimeMillis();
         if (fpsStartMs == 0) fpsStartMs = now;
@@ -332,12 +420,17 @@ public final class BeautyVideoProcessor implements VideoProcessor {
         }
     }
 
-    /** Releases everything. Stop/dispose the video track first. */
+    /**
+     * Releases everything. Stop/dispose the video track first. Waits at most
+     * {@value #DISPOSE_TIMEOUT_MS} ms for the GL thread (it is called from the main thread on room
+     * exit); if the GL thread is stuck, the GL objects and output SurfaceTexture are leaked rather
+     * than torn down under it.
+     */
     public void dispose() {
         if (disposed) return;
         disposed = true;
         CountDownLatch done = new CountDownLatch(1);
-        glHandler.post(() -> {
+        boolean posted = glHandler.post(() -> {
             try {
                 if (egl != null) {
                     if (egl.hasSurface()) egl.makeCurrent();
@@ -350,14 +443,25 @@ public final class BeautyVideoProcessor implements VideoProcessor {
                 done.countDown();
             }
         });
-        try {
-            done.await();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+        boolean finished = false;
+        if (posted) {
+            try {
+                finished = done.await(DISPOSE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
         glThread.quitSafely();
         output.stopListening();
-        output.dispose();
+        if (finished) {
+            output.dispose();
+        } else {
+            Log.w(TAG, "GL thread did not finish within " + DISPOSE_TIMEOUT_MS
+                    + " ms; leaking its GL resources instead of blocking");
+        }
         tracker.close();
+        rotations.clear();
+        VideoFrame f = pending.getAndSet(null);
+        if (f != null) f.release();
     }
 }

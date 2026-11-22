@@ -35,6 +35,8 @@ public final class SyncedBeautyRenderer {
     private final BeautyRenderer renderer;
     private final long maxDelayNs;
     private final ConcurrentLinkedQueue<FaceFrame> incoming = new ConcurrentLinkedQueue<>();
+    // Reused landmark blend buffers (GL thread): no per-frame float[] garbage.
+    private final LandmarkInterpolator lerp = new LandmarkInterpolator();
     /** Newest detection seen and how fast the face moved into it (px/s; MAX_VALUE = unknown). */
     private FaceFrame newest;
     private float faceSpeedPx = Float.MAX_VALUE;
@@ -219,7 +221,7 @@ public final class SyncedBeautyRenderer {
             if (r.timestampNs <= ts) before = r;
             if (r.timestampNs >= ts && after == null) after = r;
         }
-        if (after != null) return interpolate(before != null ? before : after, after, ts);
+        if (after != null) return lerp.interpolate(before != null ? before : after, after, ts);
         // A still face is where it was at the last detection: draw now instead of waiting.
         if (before != null && isStill(ts - before.timestampNs)) return before;
         boolean waitedTooLong = nowNs - slotArrival[slot] > maxDelayNs;
@@ -283,22 +285,6 @@ public final class SyncedBeautyRenderer {
             if (results.get(i).timestampNs <= oldestNeeded) keepFrom = i;
         }
         if (keepFrom > 0) results.subList(0, keepFrom).clear();
-    }
-
-    /** Linear blend of two detections at time {@code ts}; nearest one if the faces differ. */
-    private static FaceFrame interpolate(FaceFrame a, FaceFrame b, long ts) {
-        if (a == b || a.timestampNs == b.timestampNs) return b;
-        float t = (ts - a.timestampNs) / (float) (b.timestampNs - a.timestampNs);
-        if (a.faces.length != b.faces.length) return t < 0.5f ? a : b;
-        float[][] out = new float[b.faces.length][];
-        for (int f = 0; f < out.length; f++) {
-            float[] fa = a.faces[f], fb = b.faces[f];
-            if (fa.length != fb.length) return t < 0.5f ? a : b;
-            float[] o = new float[fb.length];
-            for (int i = 0; i < o.length; i++) o[i] = fa[i] + (fb[i] - fa[i]) * t;
-            out[f] = o;
-        }
-        return new FaceFrame(out, ts);
     }
 
     public void release() {
