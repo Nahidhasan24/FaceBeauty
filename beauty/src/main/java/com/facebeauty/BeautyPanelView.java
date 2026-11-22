@@ -20,9 +20,14 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Ready-made effect selector (TikTok/Snapchat style): category tabs, round effect buttons, one
- * strength slider (two-way for reshape items like chin length), colour swatches, reset and
- * hold-to-compare. Built entirely from {@link BeautyCatalog}; no resources needed.
+ * Ready-made effect selector (TikTok/Snapchat style): round effect buttons, one strength slider,
+ * reset and hold-to-compare. Built entirely from {@link BeautyCatalog}; no resources needed.
+ *
+ * <p>{@link Mode#SIMPLE} (default) shows only Beauty Level (0-100, moves all effects together)
+ * and seven effects: Smooth Skin, Skin Tone, Face Slim, Big Eyes, Nose Slim, Bright Eyes and
+ * Teeth Whitening. Each slider is capped so even 100 stays natural. {@link Mode#FULL} shows every
+ * category (hero looks, filters, skin, reshape, eyes, makeup) with colour swatches and two-way
+ * sliders.
  *
  * <pre>
  * panel.setParams(BeautyParams.natural());
@@ -46,11 +51,23 @@ public class BeautyPanelView extends LinearLayout {
     private static final int TEXT_DIM = 0xB3FFFFFF;
     private static final int BUTTON_BG = 0x33FFFFFF;
 
-    private final BeautyParams params = BeautyParams.natural();
-    private final BeautyParams defaults = BeautyParams.natural();
+    /** Which controls the panel offers. */
+    public enum Mode {
+        /** Beauty Level + seven capped effects, no tabs. */
+        SIMPLE,
+        /** Every category and effect. */
+        FULL
+    }
+
+    private Mode mode = Mode.SIMPLE;
+    private final BeautyParams params = BeautyCatalog.beautyLevel(BeautyCatalog.DEFAULT_BEAUTY_LEVEL);
+    private final BeautyParams defaults = BeautyCatalog.beautyLevel(BeautyCatalog.DEFAULT_BEAUTY_LEVEL);
+    private boolean customDefaults;
     private Listener listener;
     private CompareListener compareListener;
-    private BeautyCatalog.Category category = BeautyCatalog.Category.HERO;
+    private BeautyCatalog.Category category = BeautyCatalog.Category.SIMPLE;
+    private final List<BeautyCatalog.Category> shownCategories = new ArrayList<>();
+    private LinearLayout tabStrip;
     private BeautyCatalog.Item selected;
     private boolean updatingSlider;
 
@@ -136,20 +153,10 @@ public class BeautyPanelView extends LinearLayout {
         HorizontalScrollView tabScroll = new HorizontalScrollView(context);
         tabScroll.setHorizontalScrollBarEnabled(false);
         tabScroll.setFillViewport(true);
-        LinearLayout tabStrip = new LinearLayout(context);
+        tabStrip = new LinearLayout(context);
         tabStrip.setOrientation(HORIZONTAL);
         tabScroll.addView(tabStrip, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        for (BeautyCatalog.Category c : BeautyCatalog.Category.values()) {
-            TextView tab = text(context, 14, TEXT_DIM);
-            tab.setText(c.label);
-            tab.setGravity(Gravity.CENTER);
-            tab.setSingleLine(true);
-            tab.setPadding(dp(8), 0, dp(8), 0);
-            tab.setOnClickListener(v -> selectCategory(c));
-            tabs.add(tab);
-            tabStrip.addView(tab, new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32), 1f));
-        }
         tabRow.addView(tabScroll, new LayoutParams(0, dp(32), 1f));
         TextView reset = pill(context, "↺");
         reset.setOnClickListener(v -> reset());
@@ -157,7 +164,32 @@ public class BeautyPanelView extends LinearLayout {
         addView(tabRow, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         setupCompare(compare);
 
-        selectCategory(BeautyCatalog.Category.HERO);
+        buildTabs();
+        selectCategory(shownCategories.get(0));
+    }
+
+    /** Tabs for the current mode: one "Beauty" title in SIMPLE, every category except SIMPLE in FULL. */
+    private void buildTabs() {
+        shownCategories.clear();
+        if (mode == Mode.SIMPLE) {
+            shownCategories.add(BeautyCatalog.Category.SIMPLE);
+        } else {
+            for (BeautyCatalog.Category c : BeautyCatalog.Category.values()) {
+                if (c != BeautyCatalog.Category.SIMPLE) shownCategories.add(c);
+            }
+        }
+        tabStrip.removeAllViews();
+        tabs.clear();
+        for (BeautyCatalog.Category c : shownCategories) {
+            TextView tab = text(getContext(), 14, TEXT_DIM);
+            tab.setText(c.label);
+            tab.setGravity(Gravity.CENTER);
+            tab.setSingleLine(true);
+            tab.setPadding(dp(8), 0, dp(8), 0);
+            if (shownCategories.size() > 1) tab.setOnClickListener(v -> selectCategory(c));
+            tabs.add(tab);
+            tabStrip.addView(tab, new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32), 1f));
+        }
     }
 
     // ------------------------------------------------------------ API
@@ -181,12 +213,38 @@ public class BeautyPanelView extends LinearLayout {
         refreshAll();
     }
 
-    /** What the ↺ button restores (default: {@link BeautyParams#natural()}). */
+    /**
+     * What the ↺ button restores. Default: {@link BeautyCatalog#beautyLevel} at
+     * {@link BeautyCatalog#DEFAULT_BEAUTY_LEVEL} in SIMPLE mode (every other effect off),
+     * {@link BeautyParams#natural()} in FULL mode.
+     */
     public void setDefaults(BeautyParams p) {
         defaults.set(p);
+        customDefaults = true;
+    }
+
+    public Mode getMode() {
+        return mode;
+    }
+
+    /**
+     * Switches between the simple panel (default) and the full one. Keeps the current params;
+     * only the offered controls (and the reset target, unless {@link #setDefaults} was called)
+     * change.
+     */
+    public void setMode(Mode m) {
+        if (m == null || m == mode) return;
+        mode = m;
+        if (!customDefaults) {
+            defaults.set(m == Mode.SIMPLE
+                    ? BeautyCatalog.beautyLevel(BeautyCatalog.DEFAULT_BEAUTY_LEVEL) : BeautyParams.natural());
+        }
+        buildTabs();
+        selectCategory(shownCategories.get(0));
     }
 
     public void selectCategory(BeautyCatalog.Category c) {
+        if (!shownCategories.contains(c)) return;
         category = c;
         items = BeautyCatalog.items(c);
         selected = null;
@@ -194,10 +252,13 @@ public class BeautyPanelView extends LinearLayout {
             for (BeautyCatalog.Item i : items) if (i.isSelectedLook(params) && i.look != null) selected = i;
         } else if (c == BeautyCatalog.Category.HERO) {
             for (BeautyCatalog.Item i : items) if (i.isHero() && i.isActive(params)) selected = i;
+        } else if (c == BeautyCatalog.Category.SIMPLE) {
+            // Open on the master slider: one control is all most users need.
+            selected = BeautyCatalog.find(BeautyCatalog.BEAUTY_LEVEL);
         }
         for (int i = 0; i < tabs.size(); i++) {
             TextView t = tabs.get(i);
-            boolean on = BeautyCatalog.Category.values()[i] == c;
+            boolean on = shownCategories.get(i) == c;
             t.setTextColor(on ? TEXT : TEXT_DIM);
             t.setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
         }
@@ -223,7 +284,11 @@ public class BeautyPanelView extends LinearLayout {
             TextView label = text(ctx, 11, TEXT_DIM);
             label.setText(item.label);
             label.setGravity(Gravity.CENTER);
-            label.setSingleLine(true);
+            if (mode == Mode.SIMPLE) {
+                label.setMaxLines(2); // "Teeth Whitening", "Beauty Level" wrap instead of being cut
+            } else {
+                label.setSingleLine(true);
+            }
             cell.addView(label, new LayoutParams(dp(68), ViewGroup.LayoutParams.WRAP_CONTENT));
             cell.setOnClickListener(v -> onItemTapped(item));
             itemRow.addView(cell, new LayoutParams(dp(68), ViewGroup.LayoutParams.WRAP_CONTENT));

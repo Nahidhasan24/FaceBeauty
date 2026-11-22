@@ -2,14 +2,30 @@
 
 ## `BeautyPanelView`: ready-made
 
-A TikTok/Snapchat-style panel:
+A TikTok/Snapchat-style panel with two modes.
+
+**Simple (default, `BeautyPanelView.Mode.SIMPLE`).** Eight controls, no tabs:
+
+| Control | What it does | Parameter, slider 100 = |
+|---|---|---|
+| **Beauty Level** | 0-100 master slider: moves all seven effects together (selected when the panel opens) | each effect at its Level-100 strength |
+| Smooth Skin | Softens blemishes and skin texture | `smoothing` 0.85 |
+| Skin Tone | From natural to brighter skin | `whitening` 0.60 |
+| Face Slim | Slightly slimmer face | `faceSlim` 0.40 |
+| Big Eyes | Slightly bigger eyes | `eyeEnlarge` 0.35 |
+| Nose Slim | Slightly slimmer nose | `noseSlim` 0.40 |
+| Bright Eyes | Brighter eyes | `eyeBrighten` 0.70 |
+| Teeth Whitening | Whiter teeth | `teethWhiten` 0.80 |
+
+Every slider is capped (the right-hand column), so even 100 stays natural and users can't push a face into distortion. **↺** restores Beauty Level 60 with every other effect off (`BeautyCatalog.beautyLevel(BeautyCatalog.DEFAULT_BEAUTY_LEVEL)`). Use `BeautyCatalog.beautyLevel(level)`, `applyBeautyLevel(params, level)` and `beautyLevelOf(params)` to drive the same presets from your own UI.
+
+**Full (`panel.setMode(BeautyPanelView.Mode.FULL)`).**
 * tabs: **Beauty, Filters, Skin, Reshape, Eyes, Makeup** (the tab strip scrolls on narrow screens)
 * round effect buttons, with a ring on active effects
 * one strength slider, which is two-way (−/+) for items like chin length
 * colour swatches for colour effects
-* **↺** reset and **◐** hold-to-compare
 
-It needs no layouts, images or themes; everything is created in code.
+Both modes have **↺** reset and **◐** hold-to-compare. The panel needs no layouts, images or themes; everything is created in code. The examples below use full-mode categories (`selectCategory` only applies to tabs the current mode shows).
 
 ```xml
 <com.facebeauty.BeautyPanelView

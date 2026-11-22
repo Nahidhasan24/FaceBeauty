@@ -20,7 +20,12 @@ public final class BeautyCatalog {
 
     public enum Category {
         /** {@link HeroFilter} looks and the feature sets (skin white, nose, eyes, lips, face). */
-        HERO("Beauty"), LOOKS("Filters"), SKIN("Skin"), RESHAPE("Reshape"), EYES("Eyes"), MAKEUP("Makeup");
+        HERO("Beauty"), LOOKS("Filters"), SKIN("Skin"), RESHAPE("Reshape"), EYES("Eyes"), MAKEUP("Makeup"),
+        /**
+         * The simple panel ({@link BeautyPanelView.Mode#SIMPLE}, the default): Beauty Level plus
+         * seven capped effects. Not shown as a tab in the full panel.
+         */
+        SIMPLE("Beauty");
 
         public final String label;
 
@@ -163,6 +168,80 @@ public final class BeautyCatalog {
     public static final int[] LASH_COLORS = {0xFF100C0C, 0xFF3E2723};
     public static final int[] SKIN_TONES = {0xFFE8B060, 0xFFFFC4A8, 0xFFFFE4E1, 0xFFC68A55, 0xFFF4A7B9};
 
+    // ------------------------------------------------------------ simple panel
+
+    /** Item id of the Beauty Level master slider. */
+    public static final String BEAUTY_LEVEL = "simple_level";
+    /** Beauty Level the simple panel starts at and resets to (0..1, shown as 0-100). */
+    public static final float DEFAULT_BEAUTY_LEVEL = 0.6f;
+
+    /**
+     * One simple-panel effect. Its slider shows 0-100 for 0..{@code max} of the underlying
+     * parameter, so even 100 stays natural; Beauty Level L sets it to {@code full} x L.
+     */
+    private static final class SimpleEffect {
+        final String id, label, icon;
+        final float max, full;
+        final Getter get;
+        final Setter set;
+
+        SimpleEffect(String id, String label, String icon, float max, float full, Getter get, Setter set) {
+            this.id = id;
+            this.label = label;
+            this.icon = icon;
+            this.max = max;
+            this.full = full;
+            this.get = get;
+            this.set = set;
+        }
+    }
+
+    // Must stay above ALL (static initialisation order). max: strongest value the slider allows;
+    // full: value at Beauty Level 100 (about the strength of BeautyParams.natural()).
+    private static final SimpleEffect[] SIMPLE = {
+            new SimpleEffect("simple_smooth", "Smooth Skin", "✨", 0.85f, 0.55f,
+                    p -> p.smoothing, (p, v) -> p.smoothing = v),
+            new SimpleEffect("simple_skin_tone", "Skin Tone", "🤍", 0.60f, 0.35f,
+                    p -> p.whitening, (p, v) -> p.whitening = v),
+            new SimpleEffect("simple_face_slim", "Face Slim", "💎", 0.40f, 0.20f,
+                    p -> p.faceSlim, (p, v) -> p.faceSlim = v),
+            new SimpleEffect("simple_big_eyes", "Big Eyes", "👁", 0.35f, 0.18f,
+                    p -> p.eyeEnlarge, (p, v) -> p.eyeEnlarge = v),
+            new SimpleEffect("simple_nose_slim", "Nose Slim", "👃", 0.40f, 0.18f,
+                    p -> p.noseSlim, (p, v) -> p.noseSlim = v),
+            new SimpleEffect("simple_bright_eyes", "Bright Eyes", "✦", 0.70f, 0.40f,
+                    p -> p.eyeBrighten, (p, v) -> p.eyeBrighten = v),
+            new SimpleEffect("simple_teeth", "Teeth Whitening", "😁", 0.80f, 0.40f,
+                    p -> p.teethWhiten, (p, v) -> p.teethWhiten = v),
+    };
+
+    /**
+     * Everything off except the seven simple effects at Beauty Level {@code level} (0..1). This is
+     * what the simple panel starts with and what its reset button restores.
+     */
+    public static BeautyParams beautyLevel(float level) {
+        BeautyParams p = BeautyParams.none();
+        applyBeautyLevel(p, level);
+        return p;
+    }
+
+    /** Sets the seven simple effects of {@code p} to Beauty Level {@code level}; others untouched. */
+    public static void applyBeautyLevel(BeautyParams p, float level) {
+        float l = clamp(level, 0f, 1f);
+        for (SimpleEffect e : SIMPLE) e.set.set(p, e.full * l);
+    }
+
+    /**
+     * Beauty Level shown for {@code p}: the mean of each simple effect relative to its Level-100
+     * strength, so it is exact after {@link #applyBeautyLevel} and a fair summary after the user
+     * fine-tunes single effects.
+     */
+    public static float beautyLevelOf(BeautyParams p) {
+        float sum = 0f;
+        for (SimpleEffect e : SIMPLE) sum += clamp(e.get.get(p) / e.full, 0f, 1f);
+        return sum / SIMPLE.length;
+    }
+
     private static final List<Item> ALL = build();
 
     private BeautyCatalog() {
@@ -265,6 +344,15 @@ public final class BeautyCatalog {
         color(l, "makeup_lashes", "Lashes", "🪶", m, 0.6f, LASH_COLORS,
                 p -> p.eyelashes, (p, v) -> p.eyelashes = v, p -> p.eyelashColor, (p, c) -> p.eyelashColor = c);
         slider(l, "teeth", "Teeth", "😁", m, 0.5f, p -> p.teethWhiten, (p, v) -> p.teethWhiten = v);
+
+        // Simple panel: Beauty Level first, then the seven effects, each scaled to its safe max.
+        Category q = Category.SIMPLE;
+        slider(l, BEAUTY_LEVEL, "Beauty Level", "⭐", q, DEFAULT_BEAUTY_LEVEL,
+                BeautyCatalog::beautyLevelOf, BeautyCatalog::applyBeautyLevel);
+        for (SimpleEffect fx : SIMPLE) {
+            slider(l, fx.id, fx.label, fx.icon, q, fx.full / fx.max,
+                    p -> clamp(fx.get.get(p) / fx.max, 0f, 1f), (p, v) -> fx.set.set(p, v * fx.max));
+        }
         return Collections.unmodifiableList(l);
     }
 
