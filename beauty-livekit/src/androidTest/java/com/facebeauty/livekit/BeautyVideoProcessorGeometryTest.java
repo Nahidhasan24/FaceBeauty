@@ -33,6 +33,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import livekit.org.webrtc.EglBase;
+import livekit.org.webrtc.PeerConnectionFactory;
 import livekit.org.webrtc.TextureBufferImpl;
 import livekit.org.webrtc.ThreadUtils;
 import livekit.org.webrtc.VideoFrame;
@@ -73,6 +74,9 @@ public class BeautyVideoProcessorGeometryTest {
     @Before
     public void setUp() {
         context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        // WebRTC's native code (I420 conversion below); LiveKit normally loads it when a Room is made.
+        PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(context)
+                .createInitializationOptions());
         root = EglBase.create();
         srcThread = new HandlerThread("TestSource");
         srcThread.start();

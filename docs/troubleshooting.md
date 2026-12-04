@@ -16,6 +16,21 @@ The usual symptom is `ExceptionInInitializerError` in `Graph.<clinit>`. Check `B
 
 That's the camera, not the filter: it lengthens exposure in dim light. With LiveKit, use `BeautyCameraCapturer`. With CameraX, set a frame-rate range whose floor is 20–24 fps; see [Getting started](getting-started.md#frame-rate-in-dim-rooms). `getInputFps()` vs `getFps()` on `BeautyVideoProcessor` tells you which side is slow.
 
+To measure the filter alone on a phone, the sample app has two benchmarks that use a real face instead of the camera (push frames to `files/demo/<clip>/` first, as in [`tools/live-demo`](../tools/live-demo/README.md)). Results go to `adb logcat -s FaceBeautyBench`.
+
+```sh
+# GPU time of one frame for several looks (none, simple default, live default, live minus each effect)
+adb shell am start -n com.facebeauty.sample/.DemoRenderActivity --es bench demo/bd_f/060.png
+# The LiveKit pipeline fed at 30 fps (moving and still face): delivered fps, GL ms, landmark ms
+adb shell am start -n com.facebeauty.sample/.DemoRenderActivity --es pipeline demo/bd_f
+```
+
+On a Helio G85 (720x1280 frames) the live panel's starting look costs about 12 ms of GPU per frame (simple default about 10 ms, `natural()` about 14 ms), and the LiveKit pipeline delivers the full 30 fps for every look, with a moving face and a consumer that holds each frame like an encoder. The landmark model (55–80 ms per run with a face) is the expensive part; the synced pipeline keeps the output frame rate while it runs.
+
+### LiveKit: `cam` fps is fine but `out` fps is low while the face moves
+
+Fixed in the version after 1.2.0 (the processor drew a burst of frames whenever landmarks arrived, and the output kept only the last). Update the library. If `out` is still well below `cam`, run the pipeline benchmark above and compare.
+
 ### Lipstick or makeup trails the face
 
 Use the synced pipelines: `BeautyGLView`, `BeautyVideoProcessor` or `SyncedBeautyRenderer`. If you lowered `maxSyncDelayMs`, raise it again (default 250 ms). If `getQueuedFrames()` keeps hitting the cap, the phone is too slow for the current tier: use `BeautyConfig.Tier.LOW`.

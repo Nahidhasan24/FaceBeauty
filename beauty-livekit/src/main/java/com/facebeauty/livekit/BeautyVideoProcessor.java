@@ -56,6 +56,8 @@ public final class BeautyVideoProcessor implements VideoProcessor {
     private static final String TAG = "BeautyVideoProcessor";
     /** Longest {@link #dispose()} waits for the GL thread before giving up (and leaking). */
     private static final long DISPOSE_TIMEOUT_MS = 2000;
+    /** Output frames are paced by the consumer, unless it has taken none for this long. */
+    private static final long OUTPUT_STALL_MS = 100;
 
     private final BeautyConfig config;
     private final FaceTracker tracker;
@@ -63,6 +65,10 @@ public final class BeautyVideoProcessor implements VideoProcessor {
     private final Handler glHandler;
     private final SurfaceTextureHelper output;
     private final AtomicBoolean busy = new AtomicBoolean(false);
+    // A frame was swapped into the output SurfaceTexture and its consumer has not taken it yet.
+    // The SurfaceTexture queues one frame: swapping another before it is taken replaces (drops)
+    // it, so frames are drawn one at a time, paced by the consumer.
+    private final AtomicBoolean outputPending = new AtomicBoolean(false);
     private final FrameGeometry.RotationLog rotations = new FrameGeometry.RotationLog(32);
 
     private volatile VideoSink sink;
@@ -108,6 +114,7 @@ public final class BeautyVideoProcessor implements VideoProcessor {
     private boolean warnedNonTexture;
     private int frames;
     private long fpsStartMs;
+    private long lastSwapNs;
 
     public BeautyVideoProcessor(Context context, EglBase rootEglBase) {
         this(context, rootEglBase, BeautyConfig.forDevice(context));
@@ -253,6 +260,9 @@ public final class BeautyVideoProcessor implements VideoProcessor {
      * drawn for. SurfaceTextureHelper itself always reports rotation 0.
      */
     private void deliverProcessed(VideoFrame frame) {
+        // The consumer took a frame: the next one can be drawn without replacing it.
+        outputPending.set(false);
+        glHandler.post(drainReadyTask);
         VideoSink s = sink;
         if (s == null) return;
         int rot = rotations.lookup(frame.getTimestampNs());
@@ -310,6 +320,7 @@ public final class BeautyVideoProcessor implements VideoProcessor {
                     output.setTextureSize(ow, oh);
                     if (egl.hasSurface()) egl.releaseSurface();
                     egl.createSurface(output.getSurfaceTexture());
+                    outputPending.set(false);
                 }
                 outW = ow;
                 outH = oh;
@@ -344,7 +355,7 @@ public final class BeautyVideoProcessor implements VideoProcessor {
             released = true;
             busy.set(false);
 
-            synced.drain(target, swap, false);
+            drainPaced();
             frameMs = frameMs * 0.9f + (SystemClock.elapsedRealtimeNanos() - t0) / 1e6f * 0.1f;
         } catch (RuntimeException e) {
             Log.e(TAG, "Frame processing failed", e);
@@ -383,15 +394,31 @@ public final class BeautyVideoProcessor implements VideoProcessor {
         if (disposed || egl == null || synced == null || !egl.hasSurface()) return;
         try {
             egl.makeCurrent();
-            synced.drain(target, swap, false);
+            drainPaced();
         } catch (RuntimeException e) {
             Log.e(TAG, "Drain failed", e);
         }
     }
 
+    /**
+     * Draws the oldest ready frame if the output is free. Called for every captured frame, every
+     * landmark result and every frame the consumer takes, so ready frames go out one per hand-off
+     * instead of in a burst that the output SurfaceTexture would partly drop. If the consumer has
+     * not taken a frame for {@value #OUTPUT_STALL_MS} ms (output stopped), drawing goes on anyway.
+     */
+    private void drainPaced() {
+        if (outputPending.get()
+                && SystemClock.elapsedRealtimeNanos() - lastSwapNs < OUTPUT_STALL_MS * 1_000_000L) {
+            return;
+        }
+        synced.drain(target, swap, false, 1);
+    }
+
     private void onFrameRendered(long timestampNs) {
         // Before the swap: the output thread may deliver this frame as soon as it is queued.
         rotations.record(timestampNs, target.rotation);
+        outputPending.set(true);
+        lastSwapNs = SystemClock.elapsedRealtimeNanos();
         egl.swapBuffers(timestampNs);
         long now = SystemClock.uptimeMillis();
         if (fpsStartMs == 0) fpsStartMs = now;

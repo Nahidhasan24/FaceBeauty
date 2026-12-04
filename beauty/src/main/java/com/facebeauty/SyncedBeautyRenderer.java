@@ -167,10 +167,23 @@ public final class SyncedBeautyRenderer {
      * @param force draw everything now, e.g. before stopping
      */
     public void drain(BeautyRenderer.Target target, Output out, boolean force) {
+        drain(target, out, force, Integer.MAX_VALUE);
+    }
+
+    /**
+     * Like {@link #drain(BeautyRenderer.Target, Output, boolean)}, but draws at most {@code max}
+     * frames. Lets a caller pace its output, e.g. one frame per consumer hand-off, instead of
+     * drawing a burst whenever a detection lands.
+     *
+     * @return the number of frames drawn
+     */
+    public int drain(BeautyRenderer.Target target, Output out, boolean force, int max) {
         feedNewestIfIdle();
-        while (count > 0 && drainOne(target, out, force)) {
-            // keep going
+        int drawn = 0;
+        while (drawn < max && count > 0 && drainOne(target, out, force)) {
+            drawn++;
         }
+        return drawn;
     }
 
     /**
