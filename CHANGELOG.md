@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.1
 
 * Docs: live panel screenshot (`docs/images/live-panel.webp`) in the README and the effect-selector guide. The sample's `DemoRenderActivity --es panel <image>` shows the live panel over a still photo instead of the camera.
 * Tests (`beauty-livekit`): the device test no longer hangs on phones that freeze background apps during instrumentation (vivo's `fast_freezer`: every thread parked in `do_freezer_trap`, about a minute into the run, with no error). Each test now keeps a small activity in the foreground (`ForegroundActivity`).
