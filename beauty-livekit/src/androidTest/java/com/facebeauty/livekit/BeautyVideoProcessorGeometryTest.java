@@ -3,6 +3,7 @@ package com.facebeauty.livekit;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
+import android.app.Activity;
 import android.content.Context;
 import android.graphics.Matrix;
 import android.opengl.GLES20;
@@ -70,9 +71,13 @@ public class BeautyVideoProcessorGeometryTest {
     private YuvConverter yuv;
     private int texture;
     private BeautyVideoProcessor processor;
+    private Activity foreground;
 
     @Before
     public void setUp() {
+        // Some phones freeze a UI-less test process mid-run; see ForegroundActivity. Started per
+        // test: the runner finishes leftover activities when each test starts.
+        foreground = ForegroundActivity.start();
         context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         // WebRTC's native code (I420 conversion below); LiveKit normally loads it when a Room is made.
         PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(context)
@@ -101,6 +106,7 @@ public class BeautyVideoProcessorGeometryTest {
         });
         srcThread.quitSafely();
         root.release();
+        foreground.finish();
     }
 
     @Test

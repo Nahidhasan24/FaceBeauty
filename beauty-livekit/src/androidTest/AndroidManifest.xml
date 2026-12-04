@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- Keeps the test process in the foreground; see ForegroundActivity. -->
+        <activity
+            android:name="com.facebeauty.livekit.ForegroundActivity"
+            android:exported="false" />
+    </application>
+</manifest>

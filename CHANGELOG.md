@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* Tests (`beauty-livekit`): the device test no longer hangs on phones that freeze background apps during instrumentation (vivo's `fast_freezer`: every thread parked in `do_freezer_trap`, about a minute into the run, with no error). Each test now keeps a small activity in the foreground (`ForegroundActivity`).
+
 ## 1.3.0
 
 * Fixed (`beauty-livekit`): `BeautyVideoProcessor` lost frames while the face moved (measured on a Helio G85: 24 fps in, 19–22 fps out; worse with a busy encoder). When a slow landmark result landed, every frame waiting for it was drawn at once; the output SurfaceTexture holds one queued frame, so all but the last of that burst were dropped, and the long burst also made the processor drop camera frames. Frames now go out one at a time, each after the consumer has taken the previous one (new `SyncedBeautyRenderer.drain(target, out, force, max)`). Same test after the fix: 30 fps in, 30 fps out, with a moving face and an encoder-like consumer.
