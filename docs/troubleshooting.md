@@ -29,7 +29,7 @@ On a Helio G85 (720x1280 frames) the live panel's starting look costs about 12 m
 
 ### LiveKit: `cam` fps is fine but `out` fps is low while the face moves
 
-Fixed in the version after 1.2.0 (the processor drew a burst of frames whenever landmarks arrived, and the output kept only the last). Update the library. If `out` is still well below `cam`, run the pipeline benchmark above and compare.
+Fixed in 1.3.0 (the processor drew a burst of frames whenever landmarks arrived, and the output kept only the last). Update the library. If `out` is still well below `cam`, run the pipeline benchmark above and compare.
 
 ### Lipstick or makeup trails the face
 

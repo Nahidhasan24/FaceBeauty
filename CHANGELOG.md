@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
 * Fixed (`beauty-livekit`): `BeautyVideoProcessor` lost frames while the face moved (measured on a Helio G85: 24 fps in, 19–22 fps out; worse with a busy encoder). When a slow landmark result landed, every frame waiting for it was drawn at once; the output SurfaceTexture holds one queued frame, so all but the last of that burst were dropped, and the long burst also made the processor drop camera frames. Frames now go out one at a time, each after the consumer has taken the previous one (new `SyncedBeautyRenderer.drain(target, out, force, max)`). Same test after the fix: 30 fps in, 30 fps out, with a moving face and an encoder-like consumer.
 * Changed: `BeautyPanelView` now opens in **live mode** (`Mode.LIVE`) with `BeautyCatalog.liveDefaults()` (Fine smooth 70, Whiten 30 overall, Ruddy 35, Pink 6 at 40). Read it with `panel.getParams()` to start the renderer with the same look. The 1.2.0 simple panel is `setMode(Mode.SIMPLE)`.

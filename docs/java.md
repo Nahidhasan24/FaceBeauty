@@ -44,9 +44,9 @@ android {
 }
 
 dependencies {
-    implementation 'com.github.Nahidhasan24.FaceBeauty:beauty:1.2.0'
+    implementation 'com.github.Nahidhasan24.FaceBeauty:beauty:1.3.0'
     // Only for LiveKit calls (your app also adds io.livekit:livekit-android):
-    implementation 'com.github.Nahidhasan24.FaceBeauty:beauty-livekit:1.2.0'
+    implementation 'com.github.Nahidhasan24.FaceBeauty:beauty-livekit:1.3.0'
 }
 ```
 
