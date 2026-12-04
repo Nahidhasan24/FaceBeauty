@@ -43,6 +43,7 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.core.content.ContextCompat;
 
+import com.facebeauty.BeautyCatalog;
 import com.facebeauty.BeautyConfig;
 import com.facebeauty.BeautyGLView;
 import com.facebeauty.BeautyImageProcessor;
@@ -118,12 +119,12 @@ public class MainActivity extends ComponentActivity {
         config.useGpuDelegate = getIntent().getBooleanExtra("gpu", false);
         beautyView.setConfig(config);
 
+        BeautyPanelView beautyPanel = findViewById(R.id.beautyPanel);
+        params.set(beautyPanel.getParams()); // the live panel's starting look
         beautyView.setParams(params);
         beautyView.setOnClickListener(v -> panel.setVisibility(
                 panel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
 
-        BeautyPanelView beautyPanel = findViewById(R.id.beautyPanel);
-        beautyPanel.setParams(params);
         beautyPanel.setListener(p -> {
             params.set(p);
             beautyView.setParams(params);
@@ -259,6 +260,17 @@ public class MainActivity extends ComponentActivity {
         addButton(row, "Photo", v -> pickPhoto.launch(new PickVisualMediaRequest.Builder()
                 .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE)
                 .build()));
+        // Cycles the panel layouts: simple -> full -> live (Skin / Reshape / Filter).
+        addButton(row, "Panel", v -> {
+            BeautyPanelView beautyPanel = findViewById(R.id.beautyPanel);
+            BeautyPanelView.Mode next = BeautyPanelView.Mode.values()[
+                    (beautyPanel.getMode().ordinal() + 1) % BeautyPanelView.Mode.values().length];
+            beautyPanel.setMode(next);
+            if (next == BeautyPanelView.Mode.LIVE) beautyPanel.setParams(BeautyCatalog.liveDefaults());
+            params.set(beautyPanel.getParams());
+            beautyView.setParams(params);
+            Toast.makeText(this, next.name(), Toast.LENGTH_SHORT).show();
+        });
     }
 
 

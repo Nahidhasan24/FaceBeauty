@@ -2,9 +2,11 @@ package com.facebeauty;
 
 import android.graphics.Bitmap;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.Arrays;
 import java.util.Locale;
 
 /**
@@ -35,6 +37,12 @@ public final class ColorGrade {
     public float splitTone;
     public int shadowColor = 0xFF808080;
     public int highlightColor = 0xFF808080;
+    /**
+     * Optional tone curve per channel, applied right after saturation/vibrance: output values at
+     * evenly spaced inputs 0..1 (at least 2 points, monotone cubic between them). Null = straight
+     * line. The {@link ColorFilters} looks are built from these.
+     */
+    public float[] curveR, curveG, curveB;
 
     public ColorGrade copy() {
         ColorGrade g = new ColorGrade();
@@ -49,6 +57,9 @@ public final class ColorGrade {
         g.splitTone = splitTone;
         g.shadowColor = shadowColor;
         g.highlightColor = highlightColor;
+        g.curveR = curveR != null ? curveR.clone() : null;
+        g.curveG = curveG != null ? curveG.clone() : null;
+        g.curveB = curveB != null ? curveB.clone() : null;
         return g;
     }
 
@@ -67,7 +78,26 @@ public final class ColorGrade {
         g.splitTone = a.splitTone + (b.splitTone - a.splitTone) * t;
         g.shadowColor = BeautyCatalog.blend(a.shadowColor, b.shadowColor, t);
         g.highlightColor = BeautyCatalog.blend(a.highlightColor, b.highlightColor, t);
+        g.curveR = lerpCurve(a.curveR, b.curveR, t);
+        g.curveG = lerpCurve(a.curveG, b.curveG, t);
+        g.curveB = lerpCurve(a.curveB, b.curveB, t);
         return g;
+    }
+
+    /** Point-wise mix of two curves (null = straight line); resampled if their lengths differ. */
+    private static float[] lerpCurve(float[] a, float[] b, float t) {
+        if (a == null && b == null) return null;
+        int n = Math.max(a != null ? a.length : 0, b != null ? b.length : 0);
+        float[] out = new float[n];
+        float[] ma = a != null ? slopes(a) : null;
+        float[] mb = b != null ? slopes(b) : null;
+        for (int i = 0; i < n; i++) {
+            float x = i / (n - 1f);
+            float va = a != null ? curve(a, ma, x) : x;
+            float vb = b != null ? curve(b, mb, x) : x;
+            out[i] = va + (vb - va) * t;
+        }
+        return out;
     }
 
     JSONObject toJson() throws JSONException {
@@ -83,7 +113,25 @@ public final class ColorGrade {
         o.put("splitTone", round(splitTone));
         o.put("shadowColor", BeautyParams.hex(shadowColor));
         o.put("highlightColor", BeautyParams.hex(highlightColor));
+        putCurve(o, "curveR", curveR);
+        putCurve(o, "curveG", curveG);
+        putCurve(o, "curveB", curveB);
         return o;
+    }
+
+    private static void putCurve(JSONObject o, String name, float[] c) throws JSONException {
+        if (c == null) return;
+        JSONArray a = new JSONArray();
+        for (float v : c) a.put(round(v));
+        o.put(name, a);
+    }
+
+    private static float[] getCurve(JSONObject o, String name) throws JSONException {
+        JSONArray a = o.optJSONArray(name);
+        if (a == null || a.length() < 2) return null;
+        float[] c = new float[a.length()];
+        for (int i = 0; i < c.length; i++) c[i] = (float) a.getDouble(i);
+        return c;
     }
 
     static ColorGrade fromJson(JSONObject o) throws JSONException {
@@ -99,6 +147,9 @@ public final class ColorGrade {
         g.splitTone = (float) o.optDouble("splitTone", 0);
         if (o.has("shadowColor")) g.shadowColor = BeautyParams.parseColor(o.get("shadowColor"));
         if (o.has("highlightColor")) g.highlightColor = BeautyParams.parseColor(o.get("highlightColor"));
+        g.curveR = getCurve(o, "curveR");
+        g.curveG = getCurve(o, "curveG");
+        g.curveB = getCurve(o, "curveB");
         return g;
     }
 
@@ -235,24 +286,44 @@ public final class ColorGrade {
 
     /** Applies the grade to one colour (for UI previews). */
     public int applyTo(int argb) {
-        float[] c = {(argb >> 16 & 0xFF) / 255f, (argb >> 8 & 0xFF) / 255f, (argb & 0xFF) / 255f};
-        float sr = ((shadowColor >> 16 & 0xFF) / 255f - 0.5f) * splitTone;
-        float sg = ((shadowColor >> 8 & 0xFF) / 255f - 0.5f) * splitTone;
-        float sb = ((shadowColor & 0xFF) / 255f - 0.5f) * splitTone;
-        float hr = ((highlightColor >> 16 & 0xFF) / 255f - 0.5f) * splitTone;
-        float hg = ((highlightColor >> 8 & 0xFF) / 255f - 0.5f) * splitTone;
-        float hb = ((highlightColor & 0xFF) / 255f - 0.5f) * splitTone;
-        apply(c, (float) Math.pow(2.0, exposure), sr, sg, sb, hr, hg, hb);
-        return 0xFF000000 | to8(c[0]) << 16 | to8(c[1]) << 8 | to8(c[2]);
+        return new Prepared(this).apply(argb);
+    }
+
+    /**
+     * A copy of {@code src} with the grade applied at {@code strength} (0..1), the same way the
+     * renderer mixes it. For thumbnails and previews; costs about one pass of math per pixel, so
+     * keep the bitmap small or call it off the main thread.
+     */
+    public Bitmap applyTo(Bitmap src, float strength) {
+        int w = src.getWidth(), h = src.getHeight();
+        int[] px = new int[w * h];
+        src.getPixels(px, 0, w, 0, 0, w, h);
+        Prepared p = new Prepared(this);
+        float s = clamp01(strength);
+        for (int i = 0; i < px.length; i++) {
+            int a = px[i];
+            int b = p.apply(a);
+            px[i] = (a & 0xFF000000) | (mix8(a >> 16, b >> 16, s) << 16) | (mix8(a >> 8, b >> 8, s) << 8)
+                    | mix8(a, b, s);
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
+    }
+
+    private static int mix8(int a, int b, float t) {
+        a &= 0xFF;
+        b &= 0xFF;
+        return Math.round(a + (b - a) * t);
     }
 
     // ------------------------------------------------------------ baking
 
     /** Identity of the bake; equal keys produce the same LUT. */
     String key() {
-        return String.format(Locale.US, "%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%x|%x",
+        String base = String.format(Locale.US, "%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%x|%x",
                 exposure, contrast, saturation, vibrance, temperature, tint, glow, fade, splitTone,
                 shadowColor, highlightColor);
+        if (curveR == null && curveG == null && curveB == null) return base;
+        return base + "|" + Arrays.toString(curveR) + Arrays.toString(curveG) + Arrays.toString(curveB);
     }
 
     /** LUT in the "N slices side by side" layout ({@value LUT_COLS} columns, {@value LUT_N}^3). */
@@ -262,20 +333,14 @@ public final class ColorGrade {
         int h = n * (n / LUT_COLS);
         int[] px = new int[w * h];
         float[] c = new float[3];
-        float exp = (float) Math.pow(2.0, exposure);
-        float sr = ((shadowColor >> 16 & 0xFF) / 255f - 0.5f) * splitTone;
-        float sg = ((shadowColor >> 8 & 0xFF) / 255f - 0.5f) * splitTone;
-        float sb = ((shadowColor & 0xFF) / 255f - 0.5f) * splitTone;
-        float hr = ((highlightColor >> 16 & 0xFF) / 255f - 0.5f) * splitTone;
-        float hg = ((highlightColor >> 8 & 0xFF) / 255f - 0.5f) * splitTone;
-        float hb = ((highlightColor & 0xFF) / 255f - 0.5f) * splitTone;
+        Prepared p = new Prepared(this);
         for (int b = 0; b < n; b++) {
             for (int g = 0; g < n; g++) {
                 for (int r = 0; r < n; r++) {
                     c[0] = r / (n - 1f);
                     c[1] = g / (n - 1f);
                     c[2] = b / (n - 1f);
-                    apply(c, exp, sr, sg, sb, hr, hg, hb);
+                    p.apply(c);
                     int x = (b % LUT_COLS) * n + r;
                     int y = (b / LUT_COLS) * n + g;
                     px[y * w + x] = 0xFF000000 | to8(c[0]) << 16 | to8(c[1]) << 8 | to8(c[2]);
@@ -285,56 +350,122 @@ public final class ColorGrade {
         return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
     }
 
-    private void apply(float[] c, float exp, float sr, float sg, float sb, float hr, float hg, float hb) {
-        float r = c[0] * exp, g = c[1] * exp, b = c[2] * exp;
+    /** The grade with everything derived from its fields worked out once (per bake or preview). */
+    private static final class Prepared {
+        final ColorGrade g;
+        final float exp, sr, sg, sb, hr, hg, hb;
+        final float[] mr, mg, mb;
 
-        // White balance.
-        r *= 1f + 0.10f * temperature + 0.04f * tint;
-        g *= 1f - 0.06f * tint;
-        b *= 1f - 0.10f * temperature + 0.04f * tint;
-
-        // Glow: lift the upper tones toward white, smoothly.
-        float l = luma(r, g, b);
-        if (glow > 0f) {
-            float k = glow * smoothstep(0.3f, 1f, l) * 0.35f;
-            r += (1f - r) * k;
-            g += (1f - g) * k;
-            b += (1f - b) * k;
+        Prepared(ColorGrade g) {
+            this.g = g;
+            exp = (float) Math.pow(2.0, g.exposure);
+            float st = g.splitTone;
+            sr = ((g.shadowColor >> 16 & 0xFF) / 255f - 0.5f) * st;
+            sg = ((g.shadowColor >> 8 & 0xFF) / 255f - 0.5f) * st;
+            sb = ((g.shadowColor & 0xFF) / 255f - 0.5f) * st;
+            hr = ((g.highlightColor >> 16 & 0xFF) / 255f - 0.5f) * st;
+            hg = ((g.highlightColor >> 8 & 0xFF) / 255f - 0.5f) * st;
+            hb = ((g.highlightColor & 0xFF) / 255f - 0.5f) * st;
+            mr = g.curveR != null && g.curveR.length >= 2 ? slopes(g.curveR) : null;
+            mg = g.curveG != null && g.curveG.length >= 2 ? slopes(g.curveG) : null;
+            mb = g.curveB != null && g.curveB.length >= 2 ? slopes(g.curveB) : null;
         }
 
-        // Contrast around mid grey.
-        float ct = 1f + contrast;
-        r = 0.5f + (r - 0.5f) * ct;
-        g = 0.5f + (g - 0.5f) * ct;
-        b = 0.5f + (b - 0.5f) * ct;
-
-        // Saturation + vibrance.
-        l = luma(r, g, b);
-        float sat = Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b));
-        float f = 1f + saturation + vibrance * (1f - Math.min(1f, sat * 2f));
-        r = l + (r - l) * f;
-        g = l + (g - l) * f;
-        b = l + (b - l) * f;
-
-        // Split toning: colour the shadows and highlights separately.
-        if (splitTone > 0f) {
-            l = clamp01(luma(r, g, b));
-            float ws = (1f - l) * (1f - l) * 0.5f;
-            float wh = l * l * 0.5f;
-            r += sr * ws + hr * wh;
-            g += sg * ws + hg * wh;
-            b += sb * ws + hb * wh;
+        int apply(int argb) {
+            float[] c = {(argb >> 16 & 0xFF) / 255f, (argb >> 8 & 0xFF) / 255f, (argb & 0xFF) / 255f};
+            apply(c);
+            return 0xFF000000 | to8(c[0]) << 16 | to8(c[1]) << 8 | to8(c[2]);
         }
 
-        // Fade: raise the black point.
-        float fd = fade * 0.12f;
-        r = fd + r * (1f - fd);
-        g = fd + g * (1f - fd);
-        b = fd + b * (1f - fd);
+        void apply(float[] c) {
+            ColorGrade q = g;
+            float r = c[0] * exp, gr = c[1] * exp, b = c[2] * exp;
 
-        c[0] = clamp01(r);
-        c[1] = clamp01(g);
-        c[2] = clamp01(b);
+            // White balance.
+            r *= 1f + 0.10f * q.temperature + 0.04f * q.tint;
+            gr *= 1f - 0.06f * q.tint;
+            b *= 1f - 0.10f * q.temperature + 0.04f * q.tint;
+
+            // Glow: lift the upper tones toward white, smoothly.
+            float l = luma(r, gr, b);
+            if (q.glow > 0f) {
+                float k = q.glow * smoothstep(0.3f, 1f, l) * 0.35f;
+                r += (1f - r) * k;
+                gr += (1f - gr) * k;
+                b += (1f - b) * k;
+            }
+
+            // Contrast around mid grey.
+            float ct = 1f + q.contrast;
+            r = 0.5f + (r - 0.5f) * ct;
+            gr = 0.5f + (gr - 0.5f) * ct;
+            b = 0.5f + (b - 0.5f) * ct;
+
+            // Saturation + vibrance.
+            l = luma(r, gr, b);
+            float sat = Math.max(r, Math.max(gr, b)) - Math.min(r, Math.min(gr, b));
+            float f = 1f + q.saturation + q.vibrance * (1f - Math.min(1f, sat * 2f));
+            r = l + (r - l) * f;
+            gr = l + (gr - l) * f;
+            b = l + (b - l) * f;
+
+            // Tone curves.
+            if (mr != null) r = curve(q.curveR, mr, r);
+            if (mg != null) gr = curve(q.curveG, mg, gr);
+            if (mb != null) b = curve(q.curveB, mb, b);
+
+            // Split toning: colour the shadows and highlights separately.
+            if (q.splitTone > 0f) {
+                l = clamp01(luma(r, gr, b));
+                float ws = (1f - l) * (1f - l) * 0.5f;
+                float wh = l * l * 0.5f;
+                r += sr * ws + hr * wh;
+                gr += sg * ws + hg * wh;
+                b += sb * ws + hb * wh;
+            }
+
+            // Fade: raise the black point.
+            float fd = q.fade * 0.12f;
+            r = fd + r * (1f - fd);
+            gr = fd + gr * (1f - fd);
+            b = fd + b * (1f - fd);
+
+            c[0] = clamp01(r);
+            c[1] = clamp01(gr);
+            c[2] = clamp01(b);
+        }
+    }
+
+    // ------------------------------------------------------------ curves
+    // Monotone cubic through evenly spaced points: smooth and never overshoots, so a rising curve
+    // cannot invert tones or band.
+
+    /** Tangent at every point: harmonic mean of the neighbouring secants, 0 at a local extremum. */
+    static float[] slopes(float[] y) {
+        int n = y.length;
+        float h = 1f / (n - 1);
+        float[] m = new float[n];
+        float dPrev = (y[1] - y[0]) / h;
+        m[0] = dPrev;
+        for (int k = 1; k < n - 1; k++) {
+            float d = (y[k + 1] - y[k]) / h;
+            m[k] = dPrev * d > 0f ? 2f / (1f / dPrev + 1f / d) : 0f;
+            dPrev = d;
+        }
+        m[n - 1] = dPrev;
+        return m;
+    }
+
+    /** The curve {@code y} (tangents {@code m}) at {@code x}, which is clamped to 0..1. */
+    static float curve(float[] y, float[] m, float x) {
+        int n = y.length;
+        float h = 1f / (n - 1);
+        x = clamp01(x);
+        int k = Math.min((int) (x / h), n - 2);
+        float t = x / h - k;
+        float t2 = t * t, t3 = t2 * t;
+        return (2f * t3 - 3f * t2 + 1f) * y[k] + (t3 - 2f * t2 + t) * h * m[k]
+                + (-2f * t3 + 3f * t2) * y[k + 1] + (t3 - t2) * h * m[k + 1];
     }
 
     private static float luma(float r, float g, float b) {

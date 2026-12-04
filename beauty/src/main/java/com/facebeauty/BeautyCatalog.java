@@ -25,12 +25,23 @@ public final class BeautyCatalog {
          * The simple panel ({@link BeautyPanelView.Mode#SIMPLE}, the default): Beauty Level plus
          * seven capped effects. Not shown as a tab in the full panel.
          */
-        SIMPLE("Beauty");
+        SIMPLE("Beauty"),
+        /** Live panel ({@link BeautyPanelView.Mode#LIVE}) skin tab: capped sliders, 0-100. */
+        LIVE_SKIN("Skin"),
+        /** Live panel reshape tab: capped sliders, 0-100 (two-way where noted). */
+        LIVE_RESHAPE("Reshape"),
+        /** Live panel filter tab: "Origin" (no filter), then the 63 {@link ColorFilters}. */
+        FILTER("Filter");
 
         public final String label;
 
         Category(String label) {
             this.label = label;
+        }
+
+        /** True for the tabs of the full panel ({@link BeautyPanelView.Mode#FULL}). */
+        boolean inFullPanel() {
+            return ordinal() < SIMPLE.ordinal();
         }
     }
 
@@ -69,6 +80,7 @@ public final class BeautyCatalog {
         private final ColorAccess color;
         private final int lookTint;
         private final float lookTintAmount;
+        private final String lookKey;
 
         private Item(String id, String label, String icon, Category category, boolean bipolar, float defaultValue,
                      int[] colors, Getter getter, Setter setter, ColorAccess color,
@@ -86,10 +98,12 @@ public final class BeautyCatalog {
             this.look = look;
             this.lookTint = lookTint;
             this.lookTintAmount = lookTintAmount;
+            this.lookKey = look != null ? look.key() : null;
         }
 
+        /** A colour filter (the "Filters" or "Filter" tab): one at a time, slider = strength. */
         public boolean isLook() {
-            return category == Category.LOOKS;
+            return category == Category.LOOKS || category == Category.FILTER;
         }
 
         /** A whole {@link HeroFilter} look: setting it replaces every other effect. */
@@ -119,18 +133,20 @@ public final class BeautyCatalog {
                 p.skinTintAmount = 0f;
                 return;
             }
-            p.grade = look.copy();
+            if (!isSelectedLook(p)) p.grade = look.copy();
             p.lut = null;
             p.gradeStrength = v;
-            p.skinTint = lookTint;
-            p.skinTintAmount = lookTintAmount * v;
+            if (category == Category.LOOKS) {
+                p.skinTint = lookTint;
+                p.skinTintAmount = lookTintAmount * v;
+            }
         }
 
         /** True when this filter is the one currently applied. */
         public boolean isSelectedLook(BeautyParams p) {
             if (!isLook()) return false;
             if (look == null) return p.grade == null && p.lut == null;
-            return p.grade != null && p.lut == null && p.grade.key().equals(look.key());
+            return p.grade != null && p.lut == null && p.grade.key().equals(lookKey);
         }
 
         public boolean isActive(BeautyParams p) {
@@ -353,7 +369,87 @@ public final class BeautyCatalog {
             slider(l, fx.id, fx.label, fx.icon, q, fx.full / fx.max,
                     p -> clamp(fx.get.get(p) / fx.max, 0f, 1f), (p, v) -> fx.set.set(p, v * fx.max));
         }
+
+        // Live panel. Slider 100 = the cap (max), so every effect stays natural at full.
+        Category ls = Category.LIVE_SKIN;
+        capped(l, "live_smooth", "Fine smooth", "✨", ls, 0.7f, 0.85f, false,
+                p -> p.smoothing, (p, v) -> p.smoothing = v);
+        capped(l, LIVE_WHITEN, "Whiten", "🤍", ls, 0.5f, 0.60f, false,
+                p -> p.whitening, (p, v) -> p.whitening = v);
+        capped(l, "live_ruddy", "Ruddy", "🌸", ls, 0.5f, 0.60f, false, p -> p.rosy, (p, v) -> p.rosy = v);
+        capped(l, "live_clarity", "Clarity", "🔍", ls, 0.5f, 0.60f, false,
+                p -> p.sharpen, (p, v) -> p.sharpen = v);
+        capped(l, "live_face_3d", "Face 3D", "◇", ls, 0.5f, 0.60f, false,
+                p -> p.highlight, (p, v) -> p.highlight = v);
+        capped(l, "live_eye_brighten", "Eye brighten", "✦", ls, 0.5f, 0.70f, false,
+                p -> p.eyeBrighten, (p, v) -> p.eyeBrighten = v);
+        capped(l, "live_tooth_whiten", "Tooth whiten", "😁", ls, 0.5f, 0.80f, false,
+                p -> p.teethWhiten, (p, v) -> p.teethWhiten = v);
+        capped(l, "live_dark_circles", "Dark circles", "🌙", ls, 0.5f, 0.80f, false,
+                p -> p.darkCircles, (p, v) -> p.darkCircles = v);
+        capped(l, "live_wrinkles", "Wrinkles", "〰", ls, 0.5f, 0.70f, false,
+                p -> p.smileLines, (p, v) -> p.smileLines = v);
+
+        Category lr = Category.LIVE_RESHAPE;
+        capped(l, "live_cheek_thin", "Cheek thin", "💎", lr, 0.4f, 0.5f, false,
+                p -> p.faceSlim, (p, v) -> p.faceSlim = v);
+        capped(l, "live_v_face", "V face", "🔻", lr, 0.4f, 0.5f, false, p -> p.chinSlim, (p, v) -> p.chinSlim = v);
+        capped(l, "live_cheek_small", "Cheek small", "🙂", lr, 0.4f, 0.5f, false,
+                p -> p.faceSmall, (p, v) -> p.faceSmall = v);
+        capped(l, "live_cheekbones", "Cheekbones", "◇", lr, 0.4f, 0.5f, false,
+                p -> p.cheekbone, (p, v) -> p.cheekbone = v);
+        capped(l, "live_eye_enlarge", "Eye enlarge", "👁", lr, 0.4f, 0.5f, false,
+                p -> p.eyeEnlarge, (p, v) -> p.eyeEnlarge = v);
+        capped(l, "live_chin", "Chin", "↕", lr, 0f, 0.5f, true, p -> p.chinLength, (p, v) -> p.chinLength = v);
+        capped(l, "live_forehead", "Forehead", "⬆", lr, 0f, 0.5f, true, p -> p.forehead, (p, v) -> p.forehead = v);
+        capped(l, "live_nose_thin", "Nose thin", "👃", lr, 0.4f, 0.5f, false,
+                p -> p.noseSlim, (p, v) -> p.noseSlim = v);
+        capped(l, "live_nose_long", "Nose long", "↧", lr, 0f, 0.5f, true,
+                p -> p.noseLength, (p, v) -> p.noseLength = v);
+        capped(l, "live_mouth", "Mouth", "👄", lr, 0f, 0.5f, true, p -> p.mouthSize, (p, v) -> p.mouthSize = v);
+        capped(l, "live_eye_space", "Eye space", "↔", lr, 0f, 0.5f, true,
+                p -> p.eyeDistance, (p, v) -> p.eyeDistance = v);
+
+        filter(l, FILTER_ORIGIN, "Origin", null);
+        for (ColorFilters.Filter f : ColorFilters.all()) filter(l, f.id, f.label, f.grade());
         return Collections.unmodifiableList(l);
+    }
+
+    // ------------------------------------------------------------ live panel
+
+    /** Item id of the live panel's Whiten slider (it has the Overall / Skin switch). */
+    public static final String LIVE_WHITEN = "live_whiten";
+    /** Item id of "Origin" (no filter) in {@link Category#FILTER}. */
+    public static final String FILTER_ORIGIN = "filter_origin";
+    /** The filter the live panel starts with and Recover returns to. */
+    public static final String LIVE_DEFAULT_FILTER = "filter_pink6";
+
+    /**
+     * What the live panel ({@link BeautyPanelView.Mode#LIVE}) starts with and Recover restores:
+     * Fine smooth 70, Whiten 30 (Overall), Ruddy 35 and the Pink 6 filter at 40; everything else
+     * off.
+     */
+    public static BeautyParams liveDefaults() {
+        BeautyParams p = BeautyParams.none();
+        find("live_smooth").set(p, 0.70f);
+        find(LIVE_WHITEN).set(p, 0.30f);
+        p.whiteningOverall = 1f;
+        find("live_ruddy").set(p, 0.35f);
+        find(LIVE_DEFAULT_FILTER).set(p, ColorFilters.DEFAULT_STRENGTH);
+        return p;
+    }
+
+    /** Slider -1..1 or 0..1 maps to the parameter times {@code max}. */
+    private static void capped(List<Item> l, String id, String label, String icon, Category c, float def,
+                               float max, boolean bipolar, Getter g, Setter s) {
+        float lo = bipolar ? -1f : 0f;
+        l.add(new Item(id, label, icon, c, bipolar, def, null,
+                p -> clamp(g.get(p) / max, lo, 1f), (p, v) -> s.set(p, v * max), null, null, 0, 0f));
+    }
+
+    private static void filter(List<Item> l, String id, String label, ColorGrade grade) {
+        l.add(new Item(id, label, "", Category.FILTER, false, grade == null ? 0f : ColorFilters.DEFAULT_STRENGTH,
+                null, null, null, null, grade, 0, 0f));
     }
 
     private static void look(List<Item> l, String id, String label, ColorGrade grade, int tint, float tintAmount) {

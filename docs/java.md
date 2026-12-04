@@ -182,12 +182,20 @@ CameraX needs `androidx.camera:camera-camera2`, `camera-lifecycle` and `camera-c
 
 ```java
 BeautyPanelView panel = findViewById(R.id.beautyPanel);   // or new BeautyPanelView(context)
-panel.setParams(BeautyParams.natural());                  // initial state (copied)
-panel.setDefaults(BeautyParams.natural());                // what the reset button restores
+// Opens in live mode (Skin / Reshape / Filter) with BeautyCatalog.liveDefaults():
+beautyView.setParams(panel.getParams());                  // start the preview with the same look
 panel.setListener(params -> beautyView.setParams(params));
 panel.setCompareListener(showOriginal ->
         beautyView.setParams(showOriginal ? BeautyParams.none() : panel.getParams()));
-panel.selectCategory(BeautyCatalog.Category.MAKEUP);      // open a tab in code
+panel.selectCategory(BeautyCatalog.Category.FILTER);      // open a tab in code
+```
+
+Other modes and starting looks:
+
+```java
+panel.setMode(BeautyPanelView.Mode.SIMPLE);               // Beauty Level + 7 sliders; or Mode.FULL (all tabs)
+panel.setParams(BeautyParams.natural());                  // initial state (copied)
+panel.setDefaults(BeautyParams.natural());                // what the reset button restores
 ```
 
 See [Effect selector](effect-selector.md) for the details.
@@ -330,6 +338,7 @@ public class CallActivity extends ComponentActivity {
 
         // 4. Effect selector drives the call.
         BeautyPanelView panel = findViewById(R.id.beautyPanel);
+        beauty.setParams(panel.getParams());            // the live panel's starting look
         panel.setListener(beauty::setParams);
         panel.setCompareListener(original -> beauty.setEnabled(!original));
 

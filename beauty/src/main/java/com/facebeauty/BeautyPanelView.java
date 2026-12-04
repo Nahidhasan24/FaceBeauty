@@ -2,6 +2,7 @@ package com.facebeauty;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.util.AttributeSet;
@@ -23,16 +24,16 @@ import java.util.Locale;
  * Ready-made effect selector (TikTok/Snapchat style): round effect buttons, one strength slider,
  * reset and hold-to-compare. Built entirely from {@link BeautyCatalog}; no resources needed.
  *
- * <p>{@link Mode#SIMPLE} (default) shows only Beauty Level (0-100, moves all effects together)
- * and seven effects: Smooth Skin, Skin Tone, Face Slim, Big Eyes, Nose Slim, Bright Eyes and
- * Teeth Whitening. Each slider is capped so even 100 stays natural. {@link Mode#FULL} shows every
- * category (hero looks, filters, skin, reshape, eyes, makeup) with colour swatches and two-way
- * sliders.
+ * <p>{@link Mode#LIVE} (default) is the three-tab panel of live-streaming apps: Skin, Reshape and
+ * Filter (63 {@link ColorFilters} as thumbnails), Recover, and a red slider floating over the
+ * preview. It starts from {@link BeautyCatalog#liveDefaults()}. {@link Mode#SIMPLE} shows only
+ * Beauty Level (0-100, moves all effects together) and seven capped effects. {@link Mode#FULL}
+ * shows every category (hero looks, filters, skin, reshape, eyes, makeup) with colour swatches
+ * and two-way sliders.
  *
  * <pre>
- * panel.setParams(BeautyParams.natural());
+ * beautyView.setParams(panel.getParams());                     // start from the panel's look
  * panel.setListener(p -&gt; beautyView.setParams(p));            // or videoProcessor.setParams(p)
- * panel.setCompareListener(on -&gt; beautyView.setParams(on ? BeautyParams.none() : panel.getParams()));
  * </pre>
  */
 public class BeautyPanelView extends LinearLayout {
@@ -56,13 +57,25 @@ public class BeautyPanelView extends LinearLayout {
         /** Beauty Level + seven capped effects, no tabs. */
         SIMPLE,
         /** Every category and effect. */
-        FULL
+        FULL,
+        /**
+         * Live-streaming layout: "Skin  Reshape  Filter" tabs on a black sheet, Recover, round
+         * effect buttons, filter thumbnails, and the strength slider floating above the sheet
+         * (give the panel a transparent area over the preview for it). Starts from
+         * {@link BeautyCatalog#liveDefaults()}.
+         */
+        LIVE
     }
 
     private Mode mode = Mode.SIMPLE;
     private final BeautyParams params = BeautyCatalog.beautyLevel(BeautyCatalog.DEFAULT_BEAUTY_LEVEL);
     private final BeautyParams defaults = BeautyCatalog.beautyLevel(BeautyCatalog.DEFAULT_BEAUTY_LEVEL);
     private boolean customDefaults;
+    /** False until the user or the app changes the params; until then a mode switch also resets them. */
+    private boolean touched;
+    private final List<View> classicViews = new ArrayList<>();
+    private LivePanel live;
+    private Bitmap filterPreview;
     private Listener listener;
     private CompareListener compareListener;
     private BeautyCatalog.Category category = BeautyCatalog.Category.SIMPLE;
@@ -164,8 +177,10 @@ public class BeautyPanelView extends LinearLayout {
         addView(tabRow, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         setupCompare(compare);
 
+        for (int i = 0; i < getChildCount(); i++) classicViews.add(getChildAt(i));
         buildTabs();
         selectCategory(shownCategories.get(0));
+        setMode(Mode.LIVE); // the default; starts from BeautyCatalog.liveDefaults()
     }
 
     /** Tabs for the current mode: one "Beauty" title in SIMPLE, every category except SIMPLE in FULL. */
@@ -175,7 +190,7 @@ public class BeautyPanelView extends LinearLayout {
             shownCategories.add(BeautyCatalog.Category.SIMPLE);
         } else {
             for (BeautyCatalog.Category c : BeautyCatalog.Category.values()) {
-                if (c != BeautyCatalog.Category.SIMPLE) shownCategories.add(c);
+                if (c.inFullPanel()) shownCategories.add(c);
             }
         }
         tabStrip.removeAllViews();
@@ -210,13 +225,24 @@ public class BeautyPanelView extends LinearLayout {
 
     public void setParams(BeautyParams p) {
         params.set(p);
-        refreshAll();
+        touched = true;
+        if (mode == Mode.LIVE) live.refresh();
+        else refreshAll();
+    }
+
+    /**
+     * Image the LIVE panel's filter thumbnails are made from (a small square portrait works best,
+     * e.g. 96x96). Default: a tiny painted portrait.
+     */
+    public void setFilterPreview(Bitmap preview) {
+        filterPreview = preview;
+        if (live != null) live.setPreview(preview);
     }
 
     /**
      * What the ↺ button restores. Default: {@link BeautyCatalog#beautyLevel} at
      * {@link BeautyCatalog#DEFAULT_BEAUTY_LEVEL} in SIMPLE mode (every other effect off),
-     * {@link BeautyParams#natural()} in FULL mode.
+     * {@link BeautyParams#natural()} in FULL mode, {@link BeautyCatalog#liveDefaults()} in LIVE mode.
      */
     public void setDefaults(BeautyParams p) {
         defaults.set(p);
@@ -228,22 +254,77 @@ public class BeautyPanelView extends LinearLayout {
     }
 
     /**
-     * Switches between the simple panel (default) and the full one. Keeps the current params;
-     * only the offered controls (and the reset target, unless {@link #setDefaults} was called)
-     * change.
+     * Switches between the live panel (default), the simple one and the full one. Keeps the
+     * current params once they were changed (by the user or {@link #setParams}); before that the
+     * panel moves to the new mode's starting look. The reset target follows the mode unless
+     * {@link #setDefaults} was called.
      */
     public void setMode(Mode m) {
         if (m == null || m == mode) return;
+        Mode old = mode;
         mode = m;
-        if (!customDefaults) {
-            defaults.set(m == Mode.SIMPLE
-                    ? BeautyCatalog.beautyLevel(BeautyCatalog.DEFAULT_BEAUTY_LEVEL) : BeautyParams.natural());
+        if (!customDefaults) defaults.set(defaultsFor(m));
+        // Nothing chosen yet: start the new mode from its own starting look.
+        if (!touched) {
+            params.set(defaults);
+            if (listener != null) listener.onParamsChanged(params);
+        }
+        if (m == Mode.LIVE) {
+            removeAllViews();
+            setBackgroundColor(0);
+            setPadding(0, 0, 0, 0);
+            // The strip above the sheet is see-through: let taps there reach the preview.
+            setClickable(false);
+            if (live == null) {
+                live = new LivePanel(getContext(), new LivePanel.Host() {
+                    @Override
+                    public BeautyParams params() {
+                        return params;
+                    }
+
+                    @Override
+                    public BeautyParams defaults() {
+                        return defaults;
+                    }
+
+                    @Override
+                    public void changed() {
+                        notifyChanged();
+                    }
+                });
+                if (filterPreview != null) live.setPreview(filterPreview);
+            }
+            addView(live, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            live.refresh();
+            return;
+        }
+        if (old == Mode.LIVE) {
+            removeAllViews();
+            for (View v : classicViews) addView(v);
+            setBackgroundColor(0xE6121216);
+            setPadding(0, dp(8), 0, dp(8));
+            setClickable(true);
         }
         buildTabs();
         selectCategory(shownCategories.get(0));
     }
 
+    private static BeautyParams defaultsFor(Mode m) {
+        switch (m) {
+            case FULL:
+                return BeautyParams.natural();
+            case LIVE:
+                return BeautyCatalog.liveDefaults();
+            default:
+                return BeautyCatalog.beautyLevel(BeautyCatalog.DEFAULT_BEAUTY_LEVEL);
+        }
+    }
+
     public void selectCategory(BeautyCatalog.Category c) {
+        if (mode == Mode.LIVE) {
+            if (live != null) live.select(c);
+            return;
+        }
         if (!shownCategories.contains(c)) return;
         category = c;
         items = BeautyCatalog.items(c);
@@ -401,6 +482,7 @@ public class BeautyPanelView extends LinearLayout {
     }
 
     private void notifyChanged() {
+        touched = true;
         if (listener != null) listener.onParamsChanged(params);
     }
 

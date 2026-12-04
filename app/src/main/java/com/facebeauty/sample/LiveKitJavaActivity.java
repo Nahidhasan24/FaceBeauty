@@ -17,7 +17,6 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 
 import com.facebeauty.BeautyPanelView;
-import com.facebeauty.BeautyParams;
 import com.facebeauty.livekit.BeautyLiveKit;
 import com.facebeauty.livekit.BeautyVideoProcessor;
 
@@ -58,7 +57,6 @@ public class LiveKitJavaActivity extends ComponentActivity {
 
         room = LiveKit.INSTANCE.create(getApplicationContext(), new RoomOptions(), new LiveKitOverrides());
         beauty = new BeautyVideoProcessor(this, room.getLkObjects().getEglBase());
-        beauty.setParams(BeautyParams.natural());
 
         renderer = new SurfaceViewRenderer(this);
         room.initVideoRenderer(renderer);
@@ -66,7 +64,7 @@ public class LiveKitJavaActivity extends ComponentActivity {
         renderer.setMirror(true);
 
         BeautyPanelView panel = new BeautyPanelView(this);
-        panel.setParams(BeautyParams.natural());
+        beauty.setParams(panel.getParams()); // start from the live panel's look
         panel.setListener(beauty::setParams);
         panel.setCompareListener(original -> beauty.setEnabled(!original));
 

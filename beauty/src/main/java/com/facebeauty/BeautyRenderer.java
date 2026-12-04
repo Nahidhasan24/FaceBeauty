@@ -1061,6 +1061,7 @@ public final class BeautyRenderer {
         float white = clamp01(p.whitening);
         float bm1 = 2f + 6f * white;
         prog.set1f("uWhiteMix", Math.min(1f, white * 1.5f));
+        prog.set1f("uWhiteAll", clamp01(p.whiteningOverall));
         prog.set1f("uWhiteBm1", bm1);
         prog.set1f("uWhiteInvLog", (float) (1.0 / Math.log(1.0 + bm1)));
         prog.set1f("uRosy", clamp01(p.rosy));

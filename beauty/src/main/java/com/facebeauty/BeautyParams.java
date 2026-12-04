@@ -26,8 +26,13 @@ public final class BeautyParams {
 
     /** Edge-preserving skin smoothing (fast guided filter, keeps eyes/brows/lips sharp). */
     public float smoothing;
-    /** Skin brightening, applied only to skin (face + matching neck skin). */
+    /** Skin brightening, applied only to skin (face + matching neck skin) unless {@link #whiteningOverall}. */
     public float whitening;
+    /**
+     * Where {@link #whitening} applies: 0 = skin only (default), 1 = the whole frame ("Overall" in
+     * the live panel), so the background brightens with the face.
+     */
+    public float whiteningOverall;
     /** Healthy pink tint on skin. */
     public float rosy;
     /** Detail/clarity on non-skin areas (eyes, brows, hair, lips) so the result stays crisp. */
@@ -553,6 +558,7 @@ public final class BeautyParams {
     private static final FloatField[] FLOATS = {
             new FloatField("smoothing", true, p -> p.smoothing, (p, v) -> p.smoothing = v),
             new FloatField("whitening", true, p -> p.whitening, (p, v) -> p.whitening = v),
+            new FloatField("whiteningOverall", false, p -> p.whiteningOverall, (p, v) -> p.whiteningOverall = v),
             new FloatField("rosy", true, p -> p.rosy, (p, v) -> p.rosy = v),
             new FloatField("sharpen", true, p -> p.sharpen, (p, v) -> p.sharpen = v),
             new FloatField("eyeEnlarge", true, p -> p.eyeEnlarge, (p, v) -> p.eyeEnlarge = v),

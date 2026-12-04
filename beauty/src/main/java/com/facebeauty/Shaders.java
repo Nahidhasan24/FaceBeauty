@@ -215,6 +215,7 @@ final class Shaders {
             + "uniform float uEps;\n"
             + "uniform float uSharpen;\n"
             + "uniform float uWhiteMix;\n"
+            + "uniform float uWhiteAll;\n"   // 0 = skin only, 1 = whole frame
             + "uniform float uWhiteBm1;\n"
             + "uniform float uWhiteInvLog;\n"
             + "uniform float uRosy;\n"
@@ -343,7 +344,7 @@ final class Shaders {
             // 3. Whitening: a log curve on lightness lifts shadows/mids more than highlights (no
             // clipping). Lifting lightness while keeping hue and chroma stops warm/brown skin
             // from turning grey or ashy; a little of the per-channel curve adds a soft glow.
-            + "  float wt = tone * uWhiteMix;\n"
+            + "  float wt = max(tone, uWhiteAll) * uWhiteMix;\n"
             + "  if (wt > 0.001) {\n"
             + "    float l0 = luma(c);\n"
             + "    float l1 = log(max(l0, 0.0) * uWhiteBm1 + 1.0) * uWhiteInvLog;\n"

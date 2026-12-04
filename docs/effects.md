@@ -72,6 +72,7 @@ Blending between two *different* grades bakes a new LUT for every new `t`. That 
 |---|---|
 | `smoothing` | Edge-preserving smoothing (fast guided filter). Pores and blemishes go; eyes, brows, lips and hair stay sharp |
 | `whitening` | Brightens skin only, with a curve that never clips highlights |
+| `whiteningOverall` | 0 = whitening on skin only (default), 1 = the whole frame (the live panel's "Overall") |
 | `skinTint`, `skinTintAmount` | Skin-only tint (soft light): golden `0xFFE8B060`, peach `0xFFFFC4A8`, porcelain `0xFFFFE4E1`, bronze `0xFFC68A55`, rosy `0xFFF4A7B9` |
 | `rosy` | Healthy pink tone on skin |
 | `sharpen` | Clarity on everything that is not skin, so the result stays crisp |
@@ -126,12 +127,32 @@ p.grade = ColorGrade.golden()     // natural, smooth, glow, fresh, rosy, fair, g
 p.gradeStrength = 0.8f
 ```
 
-A `ColorGrade` is a set of parameters (exposure, contrast, saturation, vibrance, temperature, tint, glow, fade, split toning) baked once into a 32³ lookup table. Applying it costs one texture lookup per pixel, whatever the look. Make your own:
+A `ColorGrade` is a set of parameters (exposure, contrast, saturation, vibrance, temperature, tint, glow, fade, split toning, and optional per-channel tone curves `curveR` / `curveG` / `curveB`) baked once into a 32³ lookup table. Applying it costs one texture lookup per pixel, whatever the look. Make your own:
 
 ```kotlin
 val myLook = ColorGrade().apply {
     temperature = 0.15f; vibrance = 0.2f; glow = 0.3f
     splitTone = 0.3f; highlightColor = 0xFFFFD27A.toInt()
+}
+```
+
+### Live filters
+
+`ColorFilters` holds the 63 filters of the live panel's Filter tab, in ten families: Nature 1-8, Grey 1-8, Peach 1-8, Bright 1-7, Pink 1/2/3/5/6/7/8, Cold tone 1/2/3/4/7/8/11, Warm tone 1-2, Personality 1/2/3/4/5/7/10/11, Fresh 1/3/4/6 and Fade 1-4. Each is a tone curve per channel plus saturation, so it bakes into the same LUT and costs the same as any grade.
+
+```kotlin
+val pink = ColorFilters.find("filter_pink6")!!
+p.grade = pink.grade()
+p.gradeStrength = ColorFilters.DEFAULT_STRENGTH      // 0.4, what a first tap gives
+ColorFilters.of(p.grade)?.label                       // "Pink 6"
+ColorFilters.family(ColorFilters.Family.COLD)         // the Cold tone filters
+```
+
+Tone curves are 2 or more output values at evenly spaced inputs (0, 1/8, ... 1 for 9 points), joined by a monotone cubic so they never overshoot:
+
+```kotlin
+val look = ColorGrade().apply {
+    curveR = floatArrayOf(0.05f, 0.30f, 0.55f, 0.78f, 0.97f)   // lifted, slightly red highlights
 }
 ```
 

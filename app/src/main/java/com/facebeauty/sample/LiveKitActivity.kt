@@ -19,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import com.facebeauty.BeautyCatalog
 import com.facebeauty.BeautyConfig
 import com.facebeauty.BeautyPanelView
 import com.facebeauty.BeautyParams
@@ -88,7 +89,7 @@ class LiveKitActivity : ComponentActivity() {
                 darkCircles = 0.7f
                 eyeBrighten = 0.6f
             }
-            else -> BeautyParams.natural()
+            else -> BeautyCatalog.liveDefaults() // the live panel's starting look
         }
         beauty = BeautyVideoProcessor(this, room.lkObjects.eglBase)
         beauty.setParams(params)

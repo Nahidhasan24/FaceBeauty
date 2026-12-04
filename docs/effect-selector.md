@@ -2,9 +2,9 @@
 
 ## `BeautyPanelView`: ready-made
 
-A TikTok/Snapchat-style panel with two modes.
+A TikTok/Snapchat-style panel with three modes. It opens in **live** mode, starting from `BeautyCatalog.liveDefaults()`; read that look with `panel.getParams()` to start your renderer in step with the panel.
 
-**Simple (default, `BeautyPanelView.Mode.SIMPLE`).** Eight controls, no tabs:
+**Simple (`panel.setMode(BeautyPanelView.Mode.SIMPLE)`).** Eight controls, no tabs:
 
 | Control | What it does | Parameter, slider 100 = |
 |---|---|---|
@@ -25,7 +25,22 @@ Every slider is capped (the right-hand column), so even 100 stays natural and us
 * one strength slider, which is two-way (−/+) for items like chin length
 * colour swatches for colour effects
 
-Both modes have **↺** reset and **◐** hold-to-compare. The panel needs no layouts, images or themes; everything is created in code. The examples below use full-mode categories (`selectCategory` only applies to tabs the current mode shows).
+**Live (default, `BeautyPanelView.Mode.LIVE`).** The three-tab panel of live-streaming apps:
+* a red strength slider floating above the panel, with a value bubble while dragging (two-way for Chin, Forehead, Nose long, Mouth, Eye space). Give the panel's top ~58 dp a view of the preview: that strip is see-through and passes taps through.
+* a black sheet with **Skin  Reshape  Filter** tabs and **Recover** (back to the starting look)
+* **Skin**: Fine smooth, Whiten (with an **Overall | Skin** switch: whole frame or skin only), Ruddy, Clarity, Face 3D, Eye brighten, Tooth whiten, Dark circles, Wrinkles
+* **Reshape**: Cheek thin, V face, Cheek small, Cheekbones, Eye enlarge, Chin, Forehead, Nose thin, Nose long, Mouth, Eye space
+* the first round button of Skin and Reshape resets just that tab; a pink dot marks effects that are on
+* **Filter**: Origin (no filter), then the 63 [`ColorFilters`](effects.md#live-filters) as square thumbnails. A filter starts at 40 the first time it is picked and remembers its strength after that.
+
+Every Skin and Reshape slider is capped like the simple panel's, so 100 stays natural. The starting look (and what Recover restores) is `BeautyCatalog.liveDefaults()`: Fine smooth 70, Whiten 30 (Overall), Ruddy 35, filter Pink 6 at 40. The panel opens with it; if the params were never changed, switching back to LIVE also applies it. The thumbnails are rendered off the main thread from a small painted portrait; `panel.setFilterPreview(bitmap)` uses your own image (a ~96 px square portrait works best).
+
+```kotlin
+videoProcessor.setParams(panel.params)          // the starting look
+panel.setListener { videoProcessor.setParams(it) }
+```
+
+Simple and full mode have **↺** reset and **◐** hold-to-compare (live mode has Recover instead). The panel needs no layouts, images or themes; everything is created in code. The examples below use full-mode categories (`selectCategory` only applies to tabs the current mode shows).
 
 ```xml
 <com.facebeauty.BeautyPanelView
