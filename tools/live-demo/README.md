@@ -35,3 +35,13 @@ python compose.py frames renders demo.mp4 plan.json
 ffmpeg -i demo.mp4 -c:v libx264 -preset veryslow -crf 26 -pix_fmt yuv420p -movflags +faststart live-filters-demo.mp4
 ffmpeg -i demo.mp4 -filter_complex "[0]trim=2.2:9.5,setpts=PTS-STARTPTS[a];[0]trim=16.68:21.08,setpts=PTS-STARTPTS[b];[a][b]concat=n=2:v=1,fps=25,scale=300:-2:flags=lanczos[v]" -map "[v]" -c:v libwebp -q:v 45 -compression_level 6 -loop 0 live-filters.webp
 ```
+
+**Panel screenshots** ([`docs/images/live-panel.webp`](../../docs/images/live-panel.webp)): the sample app shows the live panel over a still frame instead of the camera, re-rendering it on every change, with filter thumbnails made from the same face.
+
+```sh
+adb shell am start -n com.facebeauty.sample/.DemoRenderActivity --es panel demo/bd_f/060.png
+adb shell am start -n com.facebeauty.sample/.DemoRenderActivity --es panel demo/bd_f/060.png --es tab FILTER
+adb shell screencap -p /sdcard/panel.png && adb pull /sdcard/panel.png
+```
+
+The two screenshots were cropped (status bar and screen edges), scaled to 360 px wide and placed side by side.

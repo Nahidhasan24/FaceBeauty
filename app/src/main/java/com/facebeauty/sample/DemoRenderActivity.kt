@@ -79,6 +79,10 @@ class DemoRenderActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        intent.getStringExtra("panel")?.let { image ->
+            PanelShowcase.show(this, image, intent.getStringExtra("tab"))
+            return
+        }
         val text = TextView(this).apply { textSize = 16f; setPadding(32, 96, 32, 32) }
         setContentView(text)
         intent.getStringExtra("pipeline")?.let { dir ->

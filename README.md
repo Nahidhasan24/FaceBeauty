@@ -23,13 +23,17 @@ Real-time, on-device face beautification for Android: skin retouch, face reshape
 
 ![The same looks on three different faces](docs/images/gallery.jpg)
 
-<p align="center"><img src="docs/images/panel.png" width="480" alt="BeautyPanelView effect selector, Eyes tab with lens colours"></p>
+<p align="center"><img src="docs/images/panel.png" width="480" alt="BeautyPanelView in full mode (setMode(Mode.FULL)), Eyes tab with lens colours"></p>
 
 <sub>Every frame above was rendered by this library (`BeautyImageProcessor.processVideoFrame`) on a Helio G85 phone. Source footage: free stock clips from [Mixkit](https://mixkit.co) ([4756](https://mixkit.co/free-stock-video/girl-smiling-portrait-in-the-library-4756/), [4535](https://mixkit.co/free-stock-video/portrait-of-a-smiling-man-4535/), [4883](https://mixkit.co/free-stock-video/a-girls-face-in-detail-while-smiling-4883/)), used under the Mixkit Stock Video Free License.</sub>
 
 ### Live panel: beauty and filters
 
 <p align="center"><img src="docs/images/live-filters.webp" width="300" alt="A Bangladeshi woman and man: original next to the live panel's starting beauty look, and the Pink 6 filter"></p>
+
+<p align="center"><img src="docs/images/live-panel.webp" width="620" alt="BeautyPanelView in live mode, the default: Skin tab with Fine smooth selected, and Filter tab with face thumbnails, Pink 6 selected"></p>
+
+`BeautyPanelView` opens in this live mode: a red strength slider over the preview, **Skin / Reshape / Filter** tabs, Recover, and filter thumbnails made from your own image (`setFilterPreview`). The screenshots are the sample app (`DemoRenderActivity --es panel <image>`, see [`tools/live-demo`](tools/live-demo/README.md)) on a still frame of the clip below.
 
 The live panel's starting look (`BeautyCatalog.liveDefaults()`: Fine smooth, Whiten, Ruddy) and its filters, rendered on a phone. **[Full 33-second video (MP4)](docs/media/live-filters-demo.mp4)**: Pink 6, Peach 2, Bright 3, Cold tone 4, Personality 1, Warm tone 1, Fade 2 on the woman; Nature 2, Bright 3, Cold tone 4, Warm tone 1, Fresh 1, Fade 2 on the man; each filter at 80 on top of the starting look. How it was made: [`tools/live-demo`](tools/live-demo/README.md).
 

@@ -25,6 +25,8 @@ Every slider is capped (the right-hand column), so even 100 stays natural and us
 * one strength slider, which is two-way (−/+) for items like chin length
 * colour swatches for colour effects
 
+<p align="center"><img src="images/live-panel.webp" width="560" alt="Live mode: Skin tab and Filter tab"></p>
+
 **Live (default, `BeautyPanelView.Mode.LIVE`).** The three-tab panel of live-streaming apps:
 * a red strength slider floating above the panel, with a value bubble while dragging (two-way for Chin, Forehead, Nose long, Mouth, Eye space). Give the panel's top ~58 dp a view of the preview: that strip is see-through and passes taps through.
 * a black sheet with **Skin  Reshape  Filter** tabs and **Recover** (back to the starting look)
