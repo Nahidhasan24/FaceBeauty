@@ -9,13 +9,13 @@ Real-time, on-device face beautification for Android: skin retouch, face reshape
 * **On-device.** Nothing leaves the phone. MediaPipe's 478-point face landmarks run on the CPU; every effect is a GPU shader.
 * **Fast on budget hardware.** Measured on a Helio G85 / Mali-G52 phone: 24 fps camera-in and video-out, about 10–14 ms of GPU per frame with every effect on.
 * **Frame-accurate.** Makeup, lipstick and reshaping are computed from the landmarks of the *same* frame, so they never slide off the face, even when the landmark model is slower than the camera.
-* **Ready-made UI.** A TikTok-style effect selector (`BeautyPanelView`), or build your own from `BeautyCatalog`.
+* **Ready-made UI.** A TikTok-style effect selector (`BeautyPanelView`), which opens as the Skin / Reshape / Filter panel of live-streaming apps (`Mode.LIVE`; `Mode.SIMPLE` and `Mode.FULL` are one call away), or build your own from `BeautyCatalog`.
 * **Java and Kotlin.** The library is written in Java. Every example below is shown in both languages, and the **[Java guide](docs/java.md)** walks through every integration in Java.
 
 | Category | Effects |
 |---|---|
 | Beauty | Hero filters tuned for South Asian taste: Everyday, Fair glow, Kajal, Eid glam, Bridal. Feature sets: Skin white, Nose set, Eye set, Lips natural, Face V-line |
-| Filters | Natural, White, Golden, Silky, Glow, Fresh, Rosy, Peach, Milk, Bronze, Mono, and custom LUT images (PNG) |
+| Filters | 63 live-streaming filters (`ColorFilters`): Nature, Grey, Peach, Bright, Pink, Cold tone, Warm tone, Personality, Fresh, Fade. Looks: Natural, White, Golden, Silky, Glow, Fresh, Rosy, Peach, Milk, Bronze, Mono. Custom LUT images (PNG) |
 | Skin | Smooth, Whiten, Skin tone (golden, peach, porcelain, bronze, rosy), Rosy, Clarity, Dark circles, Smile lines, Highlight, Neck match |
 | Reshape | Big eyes, Slim face, Small face, V chin, Chin length ±, Cheekbones, Forehead ±, Slim nose, Nose length ±, Mouth ±, Eye distance ± |
 | Eyes | Bright eyes, Coloured lenses, Lashes, Eyeliner, Eyeshadow, Dark circles |
@@ -26,6 +26,14 @@ Real-time, on-device face beautification for Android: skin retouch, face reshape
 <p align="center"><img src="docs/images/panel.png" width="480" alt="BeautyPanelView effect selector, Eyes tab with lens colours"></p>
 
 <sub>Every frame above was rendered by this library (`BeautyImageProcessor.processVideoFrame`) on a Helio G85 phone. Source footage: free stock clips from [Mixkit](https://mixkit.co) ([4756](https://mixkit.co/free-stock-video/girl-smiling-portrait-in-the-library-4756/), [4535](https://mixkit.co/free-stock-video/portrait-of-a-smiling-man-4535/), [4883](https://mixkit.co/free-stock-video/a-girls-face-in-detail-while-smiling-4883/)), used under the Mixkit Stock Video Free License.</sub>
+
+### Live panel: beauty and filters
+
+<p align="center"><img src="docs/images/live-filters.webp" width="300" alt="A Bangladeshi woman and man: original next to the live panel's starting beauty look, and the Pink 6 filter"></p>
+
+The live panel's starting look (`BeautyCatalog.liveDefaults()`: Fine smooth, Whiten, Ruddy) and its filters, rendered on a phone. **[Full 33-second video (MP4)](docs/media/live-filters-demo.mp4)**: Pink 6, Peach 2, Bright 3, Cold tone 4, Personality 1, Warm tone 1, Fade 2 on the woman; Nature 2, Bright 3, Cold tone 4, Warm tone 1, Fresh 1, Fade 2 on the man; each filter at 80 on top of the starting look. How it was made: [`tools/live-demo`](tools/live-demo/README.md).
+
+<sub>Source footage: free stock clips from [Pexels](https://www.pexels.com): [Elegant Bengali Woman in Traditional Saree Outdoors](https://www.pexels.com/video/elegant-bengali-woman-in-traditional-saree-outdoors-40290378/) by Capture Point and [Young Man in Traditional Attire in Green Forest](https://www.pexels.com/video/young-man-in-traditional-attire-in-green-forest-35203853/) by Mahadi Hassan Molla, used under the [Pexels license](https://www.pexels.com/license/).</sub>
 
 ## Install (JitPack)
 
@@ -93,7 +101,8 @@ track.startCapture()
 room.localParticipant.publishVideoTrack(track)
 
 // Effect selector bound to the call:
-val panel = BeautyPanelView(context)
+val panel = BeautyPanelView(context)          // opens in the live Skin / Reshape / Filter mode
+beauty.setParams(panel.params)               // its starting look
 panel.setListener { params -> beauty.setParams(params) }
 panel.setCompareListener { original -> beauty.isEnabled = !original }
 ```
@@ -117,7 +126,8 @@ BeautyLiveKit.connect(room, url, token, new BeautyLiveKit.Callback<Object>() {
 });
 
 // Effect selector bound to the call:
-BeautyPanelView panel = new BeautyPanelView(this);
+BeautyPanelView panel = new BeautyPanelView(this);   // opens in the live Skin / Reshape / Filter mode
+beauty.setParams(panel.getParams());                 // its starting look
 panel.setListener(beauty::setParams);
 panel.setCompareListener(original -> beauty.setEnabled(!original));
 ```
@@ -201,7 +211,7 @@ A runnable sample is in [`app/`](app): a CameraX preview, the LiveKit pipeline w
 
 | Artifact | Contents |
 |---|---|
-| `beauty` | Core: `BeautyGLView`, `BeautyImageProcessor`, `BeautyRenderer`, `SyncedBeautyRenderer`, `FaceTracker`, `BeautyParams`, `HeroFilter`, `ColorGrade`, `BeautyConfig`, `BeautyPanelView`, `BeautyCatalog` |
+| `beauty` | Core: `BeautyGLView`, `BeautyImageProcessor`, `BeautyRenderer`, `SyncedBeautyRenderer`, `FaceTracker`, `BeautyParams`, `HeroFilter`, `ColorGrade`, `ColorFilters`, `BeautyConfig`, `BeautyPanelView`, `BeautyCatalog` |
 | `beauty-livekit` | `BeautyVideoProcessor` (LiveKit/WebRTC `VideoProcessor`), `BeautyCameraCapturer` |
 
 ## License

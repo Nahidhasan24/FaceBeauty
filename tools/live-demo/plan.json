@@ -1,0 +1,103 @@
+{
+ "people": [
+  {
+   "clip": "bd_f",
+   "start": 0,
+   "looks": [
+    [
+     "live_filter_pink6",
+     "Pink 6",
+     "PINK"
+    ],
+    [
+     "live_filter_peach2",
+     "Peach 2",
+     "PEACH"
+    ],
+    [
+     "live_filter_bright3",
+     "Bright 3",
+     "BRIGHT"
+    ],
+    [
+     "live_filter_cold4",
+     "Cold tone 4",
+     "COLD TONE"
+    ],
+    [
+     "live_filter_pers1",
+     "Personality 1",
+     "PERSONALITY"
+    ],
+    [
+     "live_filter_warm1",
+     "Warm tone 1",
+     "WARM TONE"
+    ],
+    [
+     "live_filter_fade2",
+     "Fade 2",
+     "FADE"
+    ]
+   ]
+  },
+  {
+   "clip": "bd_m",
+   "start": 0,
+   "looks": [
+    [
+     "live_filter_nature2",
+     "Nature 2",
+     "NATURE"
+    ],
+    [
+     "live_filter_bright3",
+     "Bright 3",
+     "BRIGHT"
+    ],
+    [
+     "live_filter_cold4",
+     "Cold tone 4",
+     "COLD TONE"
+    ],
+    [
+     "live_filter_warm1",
+     "Warm tone 1",
+     "WARM TONE"
+    ],
+    [
+     "live_filter_fresh1",
+     "Fresh 1",
+     "FRESH"
+    ],
+    [
+     "live_filter_fade2",
+     "Fade 2",
+     "FADE"
+    ]
+   ]
+  }
+ ],
+ "finale": [
+  [
+   "bd_f",
+   "original",
+   "Original"
+  ],
+  [
+   "bd_f",
+   "live_filter_pink6",
+   "Pink 6"
+  ],
+  [
+   "bd_m",
+   "original",
+   "Original"
+  ],
+  [
+   "bd_m",
+   "live_filter_cold4",
+   "Cold tone 4"
+  ]
+ ]
+}

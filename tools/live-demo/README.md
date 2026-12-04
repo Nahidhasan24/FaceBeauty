@@ -1,0 +1,37 @@
+# Live filters demo
+
+How [`docs/media/live-filters-demo.mp4`](../../docs/media/live-filters-demo.mp4) and [`docs/images/live-filters.webp`](../../docs/images/live-filters.webp) were made. Every filtered frame comes from the library on a phone; this folder only adds labels and transitions.
+
+**Source clips** (Pexels, free to use and modify, [Pexels license](https://www.pexels.com/license/)):
+
+| Clip | Creator | Used |
+|---|---|---|
+| `bd_f`: [Elegant Bengali Woman in Traditional Saree Outdoors](https://www.pexels.com/video/elegant-bengali-woman-in-traditional-saree-outdoors-40290378/) | Capture Point (Dhaka) | 13.0–18.0 s, crop 720x1280 at (220, 100) |
+| `bd_m`: [Young Man in Traditional Attire in Green Forest](https://www.pexels.com/video/young-man-in-traditional-attire-in-green-forest-35203853/) | Mahadi Hassan Molla (Gazipur) | whole clip, crop 608x1080 at (586, 0) |
+
+**1. Frames**
+
+```sh
+ffmpeg -ss 13 -t 5 -i 40290378.mp4 -vf "crop=720:1280:220:100,fps=25" -start_number 0 frames/bd_f/%03d.png
+ffmpeg -i 35203853.mp4 -vf "crop=608:1080:586:0,fps=25" -start_number 0 frames/bd_m/%03d.png
+```
+
+**2. Render on the phone** with the sample app's [`DemoRenderActivity`](../../app/src/main/java/com/facebeauty/sample/DemoRenderActivity.kt). `live_beauty` is `BeautyCatalog.liveDefaults()` (the live panel's starting look); `live_filter_<id>` is that plus one `ColorFilters` filter at 80.
+
+```sh
+adb push frames/bd_f frames/bd_m /data/local/tmp/
+adb shell "run-as com.facebeauty.sample sh -c 'mkdir -p files/demo && cp -r /data/local/tmp/bd_f /data/local/tmp/bd_m files/demo/'"
+adb shell am start -n com.facebeauty.sample/.DemoRenderActivity --es clips bd_f,bd_m \
+  --es looks live_beauty,live_filter_pink6,live_filter_peach2,live_filter_bright3,live_filter_cold4,live_filter_pers1,live_filter_warm1,live_filter_fade2,live_filter_nature2,live_filter_fresh1
+# wait for "DONE" in: adb logcat -s FaceBeautyDemo
+adb exec-out run-as com.facebeauty.sample tar -C files/out -cf - bd_f bd_m > renders.tar
+mkdir renders && tar -C renders -xf renders.tar
+```
+
+**3. Compose** (Pillow + ffmpeg). [`plan.json`](plan.json) lists the filters per person and the closing grid.
+
+```sh
+python compose.py frames renders demo.mp4 plan.json
+ffmpeg -i demo.mp4 -c:v libx264 -preset veryslow -crf 26 -pix_fmt yuv420p -movflags +faststart live-filters-demo.mp4
+ffmpeg -i demo.mp4 -filter_complex "[0]trim=2.2:9.5,setpts=PTS-STARTPTS[a];[0]trim=16.68:21.08,setpts=PTS-STARTPTS[b];[a][b]concat=n=2:v=1,fps=25,scale=300:-2:flags=lanczos[v]" -map "[v]" -c:v libwebp -q:v 45 -compression_level 6 -loop 0 live-filters.webp
+```

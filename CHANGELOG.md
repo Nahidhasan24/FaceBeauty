@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+* Fixed (`beauty-livekit`): `BeautyVideoProcessor` lost frames while the face moved (measured on a Helio G85: 24 fps in, 19–22 fps out; worse with a busy encoder). When a slow landmark result landed, every frame waiting for it was drawn at once; the output SurfaceTexture holds one queued frame, so all but the last of that burst were dropped, and the long burst also made the processor drop camera frames. Frames now go out one at a time, each after the consumer has taken the previous one (new `SyncedBeautyRenderer.drain(target, out, force, max)`). Same test after the fix: 30 fps in, 30 fps out, with a moving face and an encoder-like consumer.
+* Changed: `BeautyPanelView` now opens in **live mode** (`Mode.LIVE`) with `BeautyCatalog.liveDefaults()` (Fine smooth 70, Whiten 30 overall, Ruddy 35, Pink 6 at 40). Read it with `panel.getParams()` to start the renderer with the same look. The 1.2.0 simple panel is `setMode(Mode.SIMPLE)`.
+* New: **live panel**, `BeautyPanelView.Mode.LIVE`. The three-tab beauty panel of live-streaming apps: a red strength slider with a value bubble floating above a black sheet, **Skin / Reshape / Filter** tabs, Recover (whole look) and a per-tab reset button, round effect buttons with a dot on effects that are on, and filter thumbnails. Skin: Fine smooth, Whiten (Overall / Skin), Ruddy, Clarity, Face 3D, Eye brighten, Tooth whiten, Dark circles, Wrinkles. Reshape: Cheek thin, V face, Cheek small, Cheekbones, Eye enlarge, Chin, Forehead, Nose thin, Nose long, Mouth, Eye space. Starts from (and Recover restores) `BeautyCatalog.liveDefaults()`. `setFilterPreview(bitmap)` sets the image the thumbnails are made from.
+* New: `ColorFilters`, 63 colour filters in ten families (Nature, Grey, Peach, Bright, Pink, Cold tone, Warm tone, Personality, Fresh, Fade). A filter starts at 40 (`DEFAULT_STRENGTH`) and the panel remembers each filter's strength.
+* New: `ColorGrade.curveR` / `curveG` / `curveB`, per-channel tone curves (monotone cubic), saved in JSON and blended by `ColorGrade.lerp`. `ColorGrade.applyTo(Bitmap, strength)` renders a preview.
+* New: `BeautyParams.whiteningOverall`: whitening on skin only (0, default) or the whole frame (1).
+* New: `BeautyCatalog.Category.LIVE_SKIN`, `LIVE_RESHAPE`, `FILTER`, plus `LIVE_WHITEN`, `FILTER_ORIGIN`, `LIVE_DEFAULT_FILTER`. The full panel does not show them.
+* `BeautyPanelView.setMode`: if the params were never changed (by the user or `setParams`), switching modes also switches to the new mode's starting look and tells the listener.
+* Docs: live panel demo (`docs/images/live-filters.webp`, `docs/media/live-filters-demo.mp4`) on a Bangladeshi woman and man, with the steps to remake it in `tools/live-demo`. The sample's `DemoRenderActivity` renders `live_beauty` and `live_filter_<id>` looks.
+* Sample: GPU and LiveKit-pipeline benchmarks on a real face (`DemoRenderActivity --es bench` / `--es pipeline`), see [Troubleshooting](docs/troubleshooting.md#low-frame-rate-indoors-1015-fps).
+
 ## 1.2.0
 
 * Changed: `BeautyPanelView` now opens in a **simple mode** by default (`BeautyPanelView.Mode.SIMPLE`): Beauty Level (0-100, moves every effect together) plus Smooth Skin, Skin Tone, Face Slim, Big Eyes, Nose Slim, Bright Eyes and Teeth Whitening. Each slider is capped so 100 stays natural, and ↺ restores Beauty Level 60 with everything else off. The previous tabbed panel is `setMode(Mode.FULL)`. New: `BeautyCatalog.Category.SIMPLE`, `BeautyCatalog.beautyLevel` / `applyBeautyLevel` / `beautyLevelOf`, `BEAUTY_LEVEL`, `DEFAULT_BEAUTY_LEVEL`.

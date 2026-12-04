@@ -10,6 +10,7 @@ import com.facebeauty.BeautyCatalog
 import com.facebeauty.BeautyConfig
 import com.facebeauty.BeautyImageProcessor
 import com.facebeauty.BeautyParams
+import com.facebeauty.ColorFilters
 import com.facebeauty.HeroFilter
 import java.io.File
 import kotlin.concurrent.thread
@@ -62,12 +63,42 @@ class DemoRenderActivity : ComponentActivity() {
     ).apply {
         // Hero looks: --es looks hero_bridal,hero_kajal
         HeroFilter.values().forEach { hero -> put(hero.id) { hero.params() } }
+        // Live panel: the default beauty, then each live filter on top of it at 80.
+        put("live_beauty") { BeautyCatalog.liveDefaults() }
+        put("live_reshape") {
+            BeautyCatalog.liveDefaults().apply {
+                BeautyCatalog.find("live_v_face")!!.set(this, 0.6f)
+                BeautyCatalog.find("live_cheek_thin")!!.set(this, 0.5f)
+                BeautyCatalog.find("live_eye_enlarge")!!.set(this, 0.5f)
+            }
+        }
+        ColorFilters.all().forEach { f ->
+            put("live_${f.id}") { BeautyCatalog.liveDefaults().apply { BeautyCatalog.find(f.id)!!.set(this, 0.8f) } }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val text = TextView(this).apply { textSize = 16f; setPadding(32, 96, 32, 32) }
         setContentView(text)
+        intent.getStringExtra("pipeline")?.let { dir ->
+            thread(name = "pipeline-bench") {
+                val result = PipelineBench.run(this, dir)
+                File(filesDir, "bench.txt").writeText(result)
+                Log.i("FaceBeautyBench", "DONE")
+                runOnUiThread { text.text = result }
+            }
+            return
+        }
+        intent.getStringExtra("bench")?.let { image ->
+            thread(name = "gpu-bench") {
+                val result = GpuBench.run(this, image)
+                File(filesDir, "bench.txt").writeText(result)
+                Log.i("FaceBeautyBench", "DONE")
+                runOnUiThread { text.text = result }
+            }
+            return
+        }
         thread(name = "demo-render") {
             // Optional filters: --es clips 4756,4535 --es looks eyes,glam
             val onlyClips = intent.getStringExtra("clips")?.split(",")?.toSet()
