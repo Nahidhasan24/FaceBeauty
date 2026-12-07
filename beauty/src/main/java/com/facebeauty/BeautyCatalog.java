@@ -26,12 +26,22 @@ public final class BeautyCatalog {
          * seven capped effects. Not shown as a tab in the full panel.
          */
         SIMPLE("Beauty"),
-        /** Live panel ({@link BeautyPanelView.Mode#LIVE}) skin tab: capped sliders, 0-100. */
+        /** Live panel ({@link BeautyPanelView.Mode#LIVE}) skin tab: capped sliders, 0-100, incl. Tan. */
         LIVE_SKIN("Skin"),
         /** Live panel reshape tab: capped sliders, 0-100 (two-way where noted). */
         LIVE_RESHAPE("Reshape"),
+        /**
+         * Live panel makeup tab: one item per {@link MakeupLook}, the slider is the look's strength.
+         * One look at a time; tapping another replaces it.
+         */
+        LIVE_MAKEUP("Makeup"),
         /** Live panel filter tab: "Origin" (no filter), then the 63 {@link ColorFilters}. */
-        FILTER("Filter");
+        FILTER("Filter"),
+        /**
+         * Live panel image tab: brightness, contrast, saturation and warmth of the whole frame
+         * (after the filter), all two-way with 0 = unchanged.
+         */
+        LIVE_IMAGE("Image");
 
         public final String label;
 
@@ -315,6 +325,7 @@ public final class BeautyCatalog {
                 p -> p.skinTintAmount, (p, v) -> p.skinTintAmount = v,
                 p -> p.skinTint, (p, c) -> p.skinTint = c);
         slider(l, "rosy", "Rosy", "🌸", s, 0.3f, p -> p.rosy, (p, v) -> p.rosy = v);
+        slider(l, "tan", "Tan", "☀", s, 0.4f, p -> p.tan, (p, v) -> p.tan = v);
         slider(l, "clarity", "Clarity", "🔍", s, 0.3f, p -> p.sharpen, (p, v) -> p.sharpen = v);
         slider(l, "dark_circles", "Dark circles", "🌙", s, 0.5f, p -> p.darkCircles, (p, v) -> p.darkCircles = v);
         slider(l, "smile_lines", "Smile lines", "〰", s, 0.4f, p -> p.smileLines, (p, v) -> p.smileLines = v);
@@ -377,6 +388,7 @@ public final class BeautyCatalog {
         capped(l, LIVE_WHITEN, "Whiten", "🤍", ls, 0.5f, 0.60f, false,
                 p -> p.whitening, (p, v) -> p.whitening = v);
         capped(l, "live_ruddy", "Ruddy", "🌸", ls, 0.5f, 0.60f, false, p -> p.rosy, (p, v) -> p.rosy = v);
+        capped(l, "live_tan", "Tan", "☀", ls, 0.5f, 0.8f, false, p -> p.tan, (p, v) -> p.tan = v);
         capped(l, "live_clarity", "Clarity", "🔍", ls, 0.5f, 0.60f, false,
                 p -> p.sharpen, (p, v) -> p.sharpen = v);
         capped(l, "live_face_3d", "Face 3D", "◇", ls, 0.5f, 0.60f, false,
@@ -410,8 +422,24 @@ public final class BeautyCatalog {
         capped(l, "live_eye_space", "Eye space", "↔", lr, 0f, 0.5f, true,
                 p -> p.eyeDistance, (p, v) -> p.eyeDistance = v);
 
+        // Whole makeup looks. A look owns only the makeup fields, so it stacks on skin and filter;
+        // the panel draws each button as a swatch of the look's colours, hence no icon.
+        for (MakeupLook look : MakeupLook.values()) {
+            l.add(new Item(look.id, look.label, "", Category.LIVE_MAKEUP, false, 0.8f, null,
+                    look::intensityIn, (p, v) -> look.apply(p, v), null, null, 0, 0f));
+        }
+
         filter(l, FILTER_ORIGIN, "Origin", null);
         for (ColorFilters.Filter f : ColorFilters.all()) filter(l, f.id, f.label, f.grade());
+
+        // Image adjustments: two-way, 0 = unchanged (the engine curves never clip at +-1).
+        Category li = Category.LIVE_IMAGE;
+        capped(l, "live_brightness", "Brightness", "☼", li, 0f, 1f, true,
+                p -> p.brightness, (p, v) -> p.brightness = v);
+        capped(l, "live_contrast", "Contrast", "◐", li, 0f, 1f, true, p -> p.contrast, (p, v) -> p.contrast = v);
+        capped(l, "live_saturation", "Saturation", "🎨", li, 0f, 1f, true,
+                p -> p.saturation, (p, v) -> p.saturation = v);
+        capped(l, "live_warmth", "Warmth", "🌡", li, 0f, 1f, true, p -> p.warmth, (p, v) -> p.warmth = v);
         return Collections.unmodifiableList(l);
     }
 

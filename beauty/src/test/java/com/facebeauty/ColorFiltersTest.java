@@ -169,7 +169,12 @@ public class ColorFiltersTest {
     public void liveSlidersAreCappedAndTwoWayWhereNeeded() {
         BeautyParams p = BeautyParams.none();
         for (BeautyCatalog.Category c : new BeautyCatalog.Category[]{
-                BeautyCatalog.Category.LIVE_SKIN, BeautyCatalog.Category.LIVE_RESHAPE}) {
+                BeautyCatalog.Category.LIVE_SKIN, BeautyCatalog.Category.LIVE_RESHAPE,
+                BeautyCatalog.Category.LIVE_IMAGE}) {
+            // LIVE_MAKEUP is left out: its items are whole looks, not capped sliders.
+            if (c == BeautyCatalog.Category.LIVE_IMAGE) {
+                assertEquals(4, BeautyCatalog.items(c).size());
+            }
             for (BeautyCatalog.Item item : BeautyCatalog.items(c)) {
                 item.set(p, 1f);
                 assertEquals(item.label + " reads back 100", 1f, item.get(p), 1e-6f);
@@ -182,12 +187,21 @@ public class ColorFiltersTest {
         assertTrue(p.smoothing < 1f && p.whitening < 1f && p.faceSlim < 1f && p.eyeEnlarge < 1f);
         assertTrue(BeautyCatalog.find("live_chin").bipolar);
         assertFalse(BeautyCatalog.find("live_cheek_thin").bipolar);
+        assertFalse(BeautyCatalog.find("live_tan").bipolar);
+        assertTrue(p.tan < 1f);
+        for (BeautyCatalog.Item item : BeautyCatalog.items(BeautyCatalog.Category.LIVE_IMAGE)) {
+            assertTrue(item.id + " is two-way", item.bipolar);
+        }
+        // Image sliders go the full -1..1 (no cap): -100 reads back -1 on the field.
+        assertEquals(-1f, p.brightness, 1e-6f);
+        assertEquals(-1f, p.warmth, 1e-6f);
     }
 
     @Test
     public void fullPanelTabsExcludeLiveAndSimple() {
         for (BeautyCatalog.Category c : BeautyCatalog.Category.values()) {
             boolean live = c == BeautyCatalog.Category.LIVE_SKIN || c == BeautyCatalog.Category.LIVE_RESHAPE
+                    || c == BeautyCatalog.Category.LIVE_MAKEUP || c == BeautyCatalog.Category.LIVE_IMAGE
                     || c == BeautyCatalog.Category.FILTER || c == BeautyCatalog.Category.SIMPLE;
             assertEquals(c.name(), !live, c.inFullPanel());
         }

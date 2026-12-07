@@ -38,6 +38,33 @@ val mine = HeroFilter.EID_GLAM.params().noseSet(0.3f).apply { lipColor = 0xFFC62
 
 `params()` returns a new object each time, so edit it freely. It records the look in `preset` (the filter's `id`) and `presetIntensity`; renderers ignore both, and `HeroFilter.find(id)` / `hero.isAppliedTo(params)` read them back.
 
+## Makeup looks
+
+Ready-made makeup: lips, gloss, blush, eyeshadow, eyeliner, lashes and lenses together, with one strength. Unlike a hero filter, a `MakeupLook` owns only those makeup fields, so it goes on top of the user's skin, reshape and filter instead of replacing them. They are the live panel's Makeup tab.
+
+| `MakeupLook` | Look |
+|---|---|
+| `NUDE` | Barely-there: nude-rose lips, a warm flush, soft brown liner |
+| `SOFT_PINK` | Pink lips with gloss, pink cheeks, a touch of mauve on the lids |
+| `CORAL` | Coral lips, peach blush, warm golden lids |
+| `KAJAL` | Bold black kajal and lashes, the rest natural |
+| `DOE_EYES` | Big, soft eyes: hazel lenses, long lashes, brown liner, pink lips |
+| `PARTY` | Festive: glossy berry-pink lips, mauve lids, liner, coral blush |
+| `SMOKY` | Dark smoky lids, heavy liner and lashes, nude lips |
+| `BERRY` | Deep berry lips with matching cheeks and lids |
+| `BRIDAL` | Bengali bride: red lips, gold lids, heavy kajal and lashes |
+| `GROOMED` (men) | Evened lip colour, warm cheek contour, a faint lash-line tightline. Reads as no makeup |
+| `SHARP` (men) | Stronger contour and deeper-set, defined eyes |
+
+```kotlin
+MakeupLook.PARTY.apply(p, 0.8f)          // party makeup at 80; skin, reshape and filter untouched
+MakeupLook.of(p)                         // PARTY (or null)
+MakeupLook.PARTY.intensityIn(p)          // 0.8 (0 if another look, or none, is applied)
+MakeupLook.clear(p)                      // makeup off, same as p.clearMakeup()
+```
+
+Applying a look again with another strength re-tunes it; applying another look replaces it (one look at a time). `apply` records the look in `makeupLook` (its `id`, such as `"makeup_party"`) and `makeupIntensity`; `MakeupLook.find(id)` reads it back and `forMen` marks the two looks for men. Edit single fields afterwards as usual, for example `p.lipColor`.
+
 ## Feature sets
 
 Each set tunes a group of related fields together with one `0..1` amount. Sets are chainable and can go on top of any preset. A set *owns* its fields and writes them as template × amount, so calling it again with a new amount re-tunes it. Whichever set or field you write last wins.
@@ -60,7 +87,7 @@ val p = BeautyParams.none().skinWhite(0.7f).noseSet(0.5f).eyeSet(0.6f).lipsNatur
 |---|---|
 | `withIntensity(t)` | Copy with every effect, and the colour look's strength, scaled by `t` (0..1). Colours and `bodySkin` are kept. One "strength" slider for any look |
 | `BeautyParams.lerp(a, b, t)` | Blend two looks: strengths, colours and colour grades mix. A colour look that only one side has fades in or out. Two different LUT images cannot mix, so the nearer one is used |
-| `clearSkin()`, `clearReshape()`, `clearMakeup()`, `clearFilter()` | Switch off one group of effects (chainable) |
+| `clearSkin()`, `clearReshape()`, `clearMakeup()`, `clearFilter()`, `clearImage()` | Switch off one group of effects (chainable). `clearSkin()` includes `tan`; `clearMakeup()` also forgets the [makeup look](#makeup-looks); `clearImage()` resets brightness, contrast, saturation and warmth |
 | `toJson()` / `BeautyParams.fromJson(json)` | Save and restore a look (prefs, server, sharing). Colours are `"#AARRGGBB"`. Missing keys keep their defaults, so saved looks survive library updates. A custom `lut` bitmap is not saved |
 | `ColorGrade.lerp(a, b, t)` | Mix two colour grades |
 
@@ -75,6 +102,7 @@ Blending between two *different* grades bakes a new LUT for every new `t`. That 
 | `whiteningOverall` | 0 = whitening on skin only (default), 1 = the whole frame (the live panel's "Overall") |
 | `skinTint`, `skinTintAmount` | Skin-only tint (soft light): golden `0xFFE8B060`, peach `0xFFFFC4A8`, porcelain `0xFFFFE4E1`, bronze `0xFFC68A55`, rosy `0xFFF4A7B9` |
 | `rosy` | Healthy pink tone on skin |
+| `tan` | Sun-kissed tan on skin only: warmer, golden-brown and about 10 % deeper. The opposite of `whitening`; the neck follows it the same way (`bodySkin`) |
 | `sharpen` | Clarity on everything that is not skin, so the result stays crisp |
 | `darkCircles` | Lifts and neutralises the under-eye area |
 | `smileLines` | Softens the nose-to-mouth folds |
@@ -166,6 +194,24 @@ p.gradeStrength = 1f
 Supported layouts: the common 512×512 (64³, 8×8 tiles) and N²×N strips, e.g. 1024×32. These are the formats exported from Photoshop, Resolve and most LUT packs. `lut` overrides `grade`.
 
 The selector's filters also set a matching skin tint (`skinTint` / `skinTintAmount`), so White, Golden and similar looks change the *skin* tone naturally instead of only tinting the whole frame. See `BeautyCatalog`.
+
+## Image
+
+Adjustments over the whole frame, applied after the colour look. All are ±, 0 leaves the image unchanged, and none of them clips highlights or shadows.
+
+| Field | Effect |
+|---|---|
+| `brightness` ± | Darker (−) / brighter (+), with a gamma curve |
+| `contrast` ± | Flatter toward mid-grey (−) / punchier S-curve (+) |
+| `saturation` ± | Grey at −1 / more colour (+). Extra colour goes mostly to dull pixels and less to skin, so faces never turn orange |
+| `warmth` ± | Cooler, blue (−) / warmer, amber (+), on the mid-tones; blacks and whites stay neutral |
+
+```kotlin
+p.brightness = 0.2f; p.contrast = 0.15f; p.warmth = -0.1f
+p.clearImage()                   // all four back to 0
+```
+
+They are the live panel's Image tab.
 
 ## Cost
 

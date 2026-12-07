@@ -9,17 +9,18 @@ Real-time, on-device face beautification for Android: skin retouch, face reshape
 * **On-device.** Nothing leaves the phone. MediaPipe's 478-point face landmarks run on the CPU; every effect is a GPU shader.
 * **Fast on budget hardware.** Measured on a Helio G85 / Mali-G52 phone: 24 fps camera-in and video-out, about 10–14 ms of GPU per frame with every effect on.
 * **Frame-accurate.** Makeup, lipstick and reshaping are computed from the landmarks of the *same* frame, so they never slide off the face, even when the landmark model is slower than the camera.
-* **Ready-made UI.** A TikTok-style effect selector (`BeautyPanelView`), which opens as the Skin / Reshape / Filter panel of live-streaming apps (`Mode.LIVE`; `Mode.SIMPLE` and `Mode.FULL` are one call away), or build your own from `BeautyCatalog`.
+* **Ready-made UI.** A TikTok-style effect selector (`BeautyPanelView`), which opens as the Skin / Reshape / Makeup / Filter / Image panel of live-streaming apps (`Mode.LIVE`; `Mode.SIMPLE` and `Mode.FULL` are one call away), or build your own from `BeautyCatalog`.
 * **Java and Kotlin.** The library is written in Java. Every example below is shown in both languages, and the **[Java guide](docs/java.md)** walks through every integration in Java.
 
 | Category | Effects |
 |---|---|
 | Beauty | Hero filters tuned for South Asian taste: Everyday, Fair glow, Kajal, Eid glam, Bridal. Feature sets: Skin white, Nose set, Eye set, Lips natural, Face V-line |
 | Filters | 63 live-streaming filters (`ColorFilters`): Nature, Grey, Peach, Bright, Pink, Cold tone, Warm tone, Personality, Fresh, Fade. Looks: Natural, White, Golden, Silky, Glow, Fresh, Rosy, Peach, Milk, Bronze, Mono. Custom LUT images (PNG) |
-| Skin | Smooth, Whiten, Skin tone (golden, peach, porcelain, bronze, rosy), Rosy, Clarity, Dark circles, Smile lines, Highlight, Neck match |
+| Skin | Smooth, Whiten, Skin tone (golden, peach, porcelain, bronze, rosy), Rosy, Tan, Clarity, Dark circles, Smile lines, Highlight, Neck match |
 | Reshape | Big eyes, Slim face, Small face, V chin, Chin length ±, Cheekbones, Forehead ±, Slim nose, Nose length ±, Mouth ±, Eye distance ± |
 | Eyes | Bright eyes, Coloured lenses, Lashes, Eyeliner, Eyeshadow, Dark circles |
-| Makeup | Lipstick (with gloss), Blush, Eyeshadow, Eyeliner, Lashes, Teeth whitening |
+| Makeup | Lipstick (with gloss), Blush, Eyeshadow, Eyeliner, Lashes, Teeth whitening. 11 makeup looks (`MakeupLook`): Nude, Soft pink, Coral, Kajal, Doe eyes, Party, Smoky, Berry, Bridal; Groomed and Sharp for men |
+| Image | Brightness ±, Contrast ±, Saturation ±, Warmth ± (whole frame, after the filter) |
 
 ![The same looks on three different faces](docs/images/gallery.jpg)
 
@@ -33,7 +34,7 @@ Real-time, on-device face beautification for Android: skin retouch, face reshape
 
 <p align="center"><img src="docs/images/live-panel.webp" width="620" alt="BeautyPanelView in live mode, the default: Skin tab with Fine smooth selected, and Filter tab with face thumbnails, Pink 6 selected"></p>
 
-`BeautyPanelView` opens in this live mode: a red strength slider over the preview, **Skin / Reshape / Filter** tabs, Recover, and filter thumbnails made from your own image (`setFilterPreview`). The screenshots are the sample app (`DemoRenderActivity --es panel <image>`, see [`tools/live-demo`](tools/live-demo/README.md)) on a still frame of the clip below.
+`BeautyPanelView` opens in this live mode: a red strength slider over the preview, **Skin / Reshape / Makeup / Filter / Image** tabs, Recover, and filter thumbnails made from your own image (`setFilterPreview`). Makeup holds 11 one-tap [makeup looks](docs/effects.md#makeup-looks) (two for men) that go on top of the skin and filter; Image has Brightness, Contrast, Saturation and Warmth. The screenshots, from before the Makeup and Image tabs, are the sample app (`DemoRenderActivity --es panel <image>`, see [`tools/live-demo`](tools/live-demo/README.md)) on a still frame of the clip below.
 
 The live panel's starting look (`BeautyCatalog.liveDefaults()`: Fine smooth, Whiten, Ruddy) and its filters, rendered on a phone. **[Full 33-second video (MP4)](docs/media/live-filters-demo.mp4)**: Pink 6, Peach 2, Bright 3, Cold tone 4, Personality 1, Warm tone 1, Fade 2 on the woman; Nature 2, Bright 3, Cold tone 4, Warm tone 1, Fresh 1, Fade 2 on the man; each filter at 80 on top of the starting look. How it was made: [`tools/live-demo`](tools/live-demo/README.md).
 
@@ -105,7 +106,7 @@ track.startCapture()
 room.localParticipant.publishVideoTrack(track)
 
 // Effect selector bound to the call:
-val panel = BeautyPanelView(context)          // opens in the live Skin / Reshape / Filter mode
+val panel = BeautyPanelView(context)          // opens in live mode (Skin / Reshape / Makeup / Filter / Image)
 beauty.setParams(panel.params)               // its starting look
 panel.setListener { params -> beauty.setParams(params) }
 panel.setCompareListener { original -> beauty.isEnabled = !original }
@@ -130,7 +131,7 @@ BeautyLiveKit.connect(room, url, token, new BeautyLiveKit.Callback<Object>() {
 });
 
 // Effect selector bound to the call:
-BeautyPanelView panel = new BeautyPanelView(this);   // opens in the live Skin / Reshape / Filter mode
+BeautyPanelView panel = new BeautyPanelView(this);   // opens in live mode (Skin / Reshape / Makeup / Filter / Image)
 beauty.setParams(panel.getParams());                 // its starting look
 panel.setListener(beauty::setParams);
 panel.setCompareListener(original -> beauty.setEnabled(!original));

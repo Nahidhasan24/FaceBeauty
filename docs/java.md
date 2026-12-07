@@ -182,7 +182,7 @@ CameraX needs `androidx.camera:camera-camera2`, `camera-lifecycle` and `camera-c
 
 ```java
 BeautyPanelView panel = findViewById(R.id.beautyPanel);   // or new BeautyPanelView(context)
-// Opens in live mode (Skin / Reshape / Filter) with BeautyCatalog.liveDefaults():
+// Opens in live mode (Skin / Reshape / Makeup / Filter / Image) with BeautyCatalog.liveDefaults():
 beautyView.setParams(panel.getParams());                  // start the preview with the same look
 panel.setListener(params -> beautyView.setParams(params));
 panel.setCompareListener(showOriginal ->

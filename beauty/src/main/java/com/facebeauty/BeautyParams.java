@@ -94,6 +94,11 @@ public final class BeautyParams {
     public float smileLines;
     /** Soft highlight on nose bridge, cheekbones and chin for a 3D, dewy face. */
     public float highlight;
+    /**
+     * Sun-kissed tan on skin only: warmer, golden-brown and slightly deeper. The opposite of
+     * {@link #whitening}; the neck follows like it does for whitening ({@link #bodySkin}).
+     */
+    public float tan;
 
     // ---- reshape (two-way fields are -1..1)
     /** Whole face slightly smaller. */
@@ -111,6 +116,16 @@ public final class BeautyParams {
     /** -1 closer .. +1 wider-set eyes. */
     public float eyeDistance;
 
+    // ---- image (whole frame, after the colour look; all -1..1, 0 = unchanged)
+    /** -1 darker .. +1 brighter (a gamma curve, so whites and blacks never clip). */
+    public float brightness;
+    /** -1 flatter .. +1 punchier (an S-curve, no clipping). */
+    public float contrast;
+    /** -1 grey .. +1 more colourful (skin is protected from turning orange). */
+    public float saturation;
+    /** -1 cooler (blue) .. +1 warmer (amber). */
+    public float warmth;
+
     // ---- eyes
     /** Coloured contact lenses (iris recolour, pupil and eye whites untouched). */
     public float lens;
@@ -124,6 +139,10 @@ public final class BeautyParams {
     public String preset;
     /** Intensity {@link #preset} was applied at, 0..1. */
     public float presetIntensity;
+    /** Id of the {@link MakeupLook} the makeup fields were set from, or null. */
+    public String makeupLook;
+    /** Intensity {@link #makeupLook} was applied at, 0..1. */
+    public float makeupIntensity;
 
     public BeautyParams() {
     }
@@ -138,6 +157,7 @@ public final class BeautyParams {
         grade = o.grade != null ? o.grade.copy() : null;
         lut = o.lut;
         preset = o.preset;
+        makeupLook = o.makeupLook;
         return this;
     }
 
@@ -236,9 +256,9 @@ public final class BeautyParams {
 
     // ------------------------------------------------------------ clearing
 
-    /** Turns off skin retouch: smoothing, whitening, tint, rosy, clarity, under-eye, folds, highlight, eyes, teeth. */
+    /** Turns off skin retouch: smoothing, whitening, tint, tan, rosy, clarity, under-eye, folds, highlight, eyes, teeth. */
     public BeautyParams clearSkin() {
-        smoothing = whitening = skinTintAmount = rosy = sharpen = 0f;
+        smoothing = whitening = skinTintAmount = tan = rosy = sharpen = 0f;
         darkCircles = smileLines = highlight = eyeBrighten = teethWhiten = 0f;
         return this;
     }
@@ -250,9 +270,20 @@ public final class BeautyParams {
         return this;
     }
 
-    /** Turns off lipstick, gloss, blush, eyeshadow, eyeliner, lashes and lenses (colours are kept). */
+    /**
+     * Turns off lipstick, gloss, blush, eyeshadow, eyeliner, lashes and lenses (colours are kept),
+     * and forgets the {@link MakeupLook}.
+     */
     public BeautyParams clearMakeup() {
         lipstick = lipGloss = blush = eyeshadow = eyeliner = eyelashes = lens = 0f;
+        makeupLook = null;
+        makeupIntensity = 0f;
+        return this;
+    }
+
+    /** Resets the image adjustments: brightness, contrast, saturation and warmth. */
+    public BeautyParams clearImage() {
+        brightness = contrast = saturation = warmth = 0f;
         return this;
     }
 
@@ -292,6 +323,7 @@ public final class BeautyParams {
         }
         for (ColorField c : COLORS) c.set.set(out, BeautyCatalog.blend(c.get.get(a), c.get.get(b), t));
         out.preset = t < 0.5f ? a.preset : b.preset;
+        out.makeupLook = t < 0.5f ? a.makeupLook : b.makeupLook;
 
         float ea = a.lookStrength(), eb = b.lookStrength();
         BeautyParams near = t < 0.5f ? a : b;
@@ -342,6 +374,7 @@ public final class BeautyParams {
             for (ColorField c : COLORS) o.put(c.name, hex(c.get.get(this)));
             if (grade != null) o.put("grade", grade.toJson());
             if (preset != null) o.put("preset", preset);
+            if (makeupLook != null) o.put("makeupLook", makeupLook);
             return o.toString();
         } catch (JSONException e) {
             throw new IllegalStateException(e);
@@ -364,6 +397,7 @@ public final class BeautyParams {
             JSONObject g = o.optJSONObject("grade");
             p.grade = g != null ? ColorGrade.fromJson(g) : null;
             p.preset = o.isNull("preset") ? null : o.getString("preset");
+            p.makeupLook = o.isNull("makeupLook") ? null : o.getString("makeupLook");
         } catch (JSONException | IllegalArgumentException e) {
             throw new IllegalArgumentException("Not a BeautyParams JSON: " + e.getMessage(), e);
         }
@@ -515,6 +549,11 @@ public final class BeautyParams {
         return blush > 0f || eyeshadow > 0f || eyeliner > 0f || eyelashes > 0f;
     }
 
+    /** Any image adjustment is on. */
+    boolean hasImage() {
+        return brightness != 0f || contrast != 0f || saturation != 0f || warmth != 0f;
+    }
+
     /** Effects that need the UV region map (eye openings, under-eye, folds, highlight). */
     boolean hasRegions() {
         return darkCircles > 0f || smileLines > 0f || highlight > 0f || lens > 0f || eyeBrighten > 0f;
@@ -578,6 +617,11 @@ public final class BeautyParams {
             new FloatField("darkCircles", true, p -> p.darkCircles, (p, v) -> p.darkCircles = v),
             new FloatField("smileLines", true, p -> p.smileLines, (p, v) -> p.smileLines = v),
             new FloatField("highlight", true, p -> p.highlight, (p, v) -> p.highlight = v),
+            new FloatField("tan", true, p -> p.tan, (p, v) -> p.tan = v),
+            new FloatField("brightness", true, p -> p.brightness, (p, v) -> p.brightness = v),
+            new FloatField("contrast", true, p -> p.contrast, (p, v) -> p.contrast = v),
+            new FloatField("saturation", true, p -> p.saturation, (p, v) -> p.saturation = v),
+            new FloatField("warmth", true, p -> p.warmth, (p, v) -> p.warmth = v),
             new FloatField("faceSmall", true, p -> p.faceSmall, (p, v) -> p.faceSmall = v),
             new FloatField("cheekbone", true, p -> p.cheekbone, (p, v) -> p.cheekbone = v),
             new FloatField("chinLength", true, p -> p.chinLength, (p, v) -> p.chinLength = v),
@@ -588,6 +632,7 @@ public final class BeautyParams {
             new FloatField("lens", true, p -> p.lens, (p, v) -> p.lens = v),
             new FloatField("eyelashes", true, p -> p.eyelashes, (p, v) -> p.eyelashes = v),
             new FloatField("presetIntensity", true, p -> p.presetIntensity, (p, v) -> p.presetIntensity = v),
+            new FloatField("makeupIntensity", true, p -> p.makeupIntensity, (p, v) -> p.makeupIntensity = v),
     };
 
     private static final ColorField[] COLORS = {

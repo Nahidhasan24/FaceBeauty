@@ -8,8 +8,10 @@ import android.graphics.ColorFilter;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.RadialGradient;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -34,9 +36,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Body of {@link BeautyPanelView.Mode#LIVE}: the three-tab beauty panel of live-streaming apps.
- * Strength slider on top (over the preview), then a black sheet with "Skin  Reshape  Filter",
- * Recover, and a row of round effect buttons or square filter thumbnails.
+ * Body of {@link BeautyPanelView.Mode#LIVE}: the five-tab beauty panel of live-streaming apps.
+ * Strength slider on top (over the preview), then a black sheet with
+ * "Skin  Reshape  Makeup  Filter  Image" (scrolls sideways on narrow phones), Recover, and a row
+ * of round effect buttons, painted makeup-look swatches or square filter thumbnails.
  */
 final class LivePanel extends LinearLayout {
 
@@ -56,7 +59,8 @@ final class LivePanel extends LinearLayout {
     private static final int THUMB_PX = 72;
 
     private static final BeautyCatalog.Category[] TABS = {
-            BeautyCatalog.Category.LIVE_SKIN, BeautyCatalog.Category.LIVE_RESHAPE, BeautyCatalog.Category.FILTER};
+            BeautyCatalog.Category.LIVE_SKIN, BeautyCatalog.Category.LIVE_RESHAPE,
+            BeautyCatalog.Category.LIVE_MAKEUP, BeautyCatalog.Category.FILTER, BeautyCatalog.Category.LIVE_IMAGE};
 
     private static final ExecutorService THUMBS = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "BeautyThumbs");
@@ -72,6 +76,7 @@ final class LivePanel extends LinearLayout {
     private final TextView overall, skinOnly;
     private final List<TextView> tabs = new ArrayList<>();
     private final List<View> underlines = new ArrayList<>();
+    private final HorizontalScrollView tabScroll;
     private final HorizontalScrollView scroll;
     private final LinearLayout row;
     private final List<View> cells = new ArrayList<>();
@@ -126,28 +131,40 @@ final class LivePanel extends LinearLayout {
         swLp.setMargins(dp(12), dp(2), 0, dp(6));
         sheet.addView(whitenSwitch, swLp);
 
-        // Tabs + Recover.
+        // Tabs + Recover. Five tabs and Recover just fit 360 dp at normal font size; with a larger
+        // font or a narrower phone the tabs scroll (fading at the edge) while Recover stays put.
         LinearLayout tabRow = new LinearLayout(ctx);
         tabRow.setOrientation(HORIZONTAL);
         tabRow.setGravity(Gravity.CENTER_VERTICAL);
-        tabRow.setPadding(dp(4), 0, dp(12), 0);
+        tabRow.setPadding(0, 0, dp(10), 0);
+        tabScroll = new HorizontalScrollView(ctx);
+        tabScroll.setHorizontalScrollBarEnabled(false);
+        tabScroll.setHorizontalFadingEdgeEnabled(true);
+        tabScroll.setFadingEdgeLength(dp(16));
+        LinearLayout tabStrip = new LinearLayout(ctx);
+        tabStrip.setOrientation(HORIZONTAL);
+        tabStrip.setGravity(Gravity.CENTER_VERTICAL);
+        tabStrip.setPadding(dp(4), 0, 0, 0);
         for (BeautyCatalog.Category c : TABS) {
             LinearLayout tab = new LinearLayout(ctx);
             tab.setOrientation(VERTICAL);
             tab.setGravity(Gravity.CENTER_HORIZONTAL);
             TextView t = text(ctx, 14, TEXT_DIM);
             t.setText(c.label);
-            t.setPadding(dp(8), dp(4), dp(8), dp(4));
+            t.setSingleLine(true);
+            t.setPadding(dp(6), dp(4), dp(6), dp(4));
             tab.addView(t, new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             View line = new View(ctx);
             line.setBackgroundColor(TEXT);
             tab.addView(line, new LayoutParams(dp(20), dp(2)));
             tab.setOnClickListener(v -> selectCategory(c));
-            tabRow.addView(tab);
+            tabStrip.addView(tab);
             tabs.add(t);
             underlines.add(line);
         }
-        tabRow.addView(new View(ctx), new LayoutParams(0, 1, 1f));
+        tabScroll.addView(tabStrip, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        tabRow.addView(tabScroll, new LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         TextView recover = text(ctx, 13, TEXT);
         recover.setText("Recover");
         recover.setGravity(Gravity.CENTER_VERTICAL);
@@ -175,10 +192,14 @@ final class LivePanel extends LinearLayout {
     /** Re-reads the params (after setParams or a reset). */
     void refresh() {
         if (category == BeautyCatalog.Category.FILTER) selected = currentFilterItem();
+        if (category == BeautyCatalog.Category.LIVE_MAKEUP) {
+            BeautyCatalog.Item look = currentLookItem();
+            if (look != null) selected = look;
+        }
         refreshAll();
     }
 
-    /** Opens one of the three tabs (other categories are ignored). */
+    /** Opens one of the five tabs (other categories are ignored). */
     void select(BeautyCatalog.Category c) {
         for (BeautyCatalog.Category t : TABS) if (t == c) selectCategory(c);
     }
@@ -202,7 +223,9 @@ final class LivePanel extends LinearLayout {
         if (c == BeautyCatalog.Category.FILTER) {
             selected = currentFilterItem();
         } else {
-            selected = selectedPerTab.get(c);
+            // The Makeup tab opens on the look that is on, wherever it was applied from.
+            selected = c == BeautyCatalog.Category.LIVE_MAKEUP ? currentLookItem() : null;
+            if (selected == null) selected = selectedPerTab.get(c);
             if (selected == null && !items.isEmpty()) selected = items.get(0);
         }
         for (int i = 0; i < TABS.length; i++) {
@@ -210,10 +233,27 @@ final class LivePanel extends LinearLayout {
             tabs.get(i).setTextColor(on ? TEXT : TEXT_DIM);
             tabs.get(i).setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
             underlines.get(i).setVisibility(on ? VISIBLE : INVISIBLE);
+            if (on) scrollTabIntoView((View) tabs.get(i).getParent());
         }
         buildRow();
         refreshAll();
-        if (c == BeautyCatalog.Category.FILTER) scrollToSelected();
+        if (c == BeautyCatalog.Category.FILTER || c == BeautyCatalog.Category.LIVE_MAKEUP) scrollToSelected();
+    }
+
+    /** Scrolls the tab strip just enough to show {@code tab} (e.g. "Image" opened from code). */
+    private void scrollTabIntoView(View tab) {
+        tabScroll.post(() -> {
+            int x = tabScroll.getScrollX(), w = tabScroll.getWidth();
+            if (w == 0) return; // not laid out yet
+            if (tab.getLeft() < x) tabScroll.smoothScrollTo(tab.getLeft(), 0);
+            else if (tab.getRight() > x + w) tabScroll.smoothScrollTo(tab.getRight() - w, 0);
+        });
+    }
+
+    /** Item of the {@link MakeupLook} applied in the params, or null. */
+    private BeautyCatalog.Item currentLookItem() {
+        MakeupLook look = MakeupLook.of(host.params());
+        return look != null ? BeautyCatalog.find(look.id) : null;
     }
 
     private BeautyCatalog.Item currentFilterItem() {
@@ -283,6 +323,8 @@ final class LivePanel extends LinearLayout {
             face.setPadding(0, dp(12), 0, 0);
         } else {
             face.setText(item.icon);
+            MakeupLook look = item.category == BeautyCatalog.Category.LIVE_MAKEUP ? MakeupLook.find(item.id) : null;
+            if (look != null) face.setBackground(new LookSwatch(look, dp(2))); // refreshItems keeps it
         }
         box.addView(face, new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER));
         View dot = new View(ctx);
@@ -389,7 +431,16 @@ final class LivePanel extends LinearLayout {
     /** Puts this tab's effects back to their default values; other tabs keep theirs. */
     private void recoverTab() {
         BeautyParams p = host.params(), d = host.defaults();
-        for (BeautyCatalog.Item item : items) item.set(p, item.get(d));
+        if (category == BeautyCatalog.Category.LIVE_MAKEUP) {
+            // Not the item loop: setting each look to its default 0 would leave the last one
+            // "applied at 0" (and makeup set some other way untouched). Wipe makeup instead, then
+            // put back the defaults' look if they have one (liveDefaults() has none).
+            p.clearMakeup();
+            MakeupLook look = MakeupLook.of(d);
+            if (look != null) look.apply(p, d.makeupIntensity);
+        } else {
+            for (BeautyCatalog.Item item : items) item.set(p, item.get(d));
+        }
         if (category == BeautyCatalog.Category.LIVE_SKIN) p.whiteningOverall = d.whiteningOverall;
         refreshAll();
         host.changed();
@@ -397,8 +448,20 @@ final class LivePanel extends LinearLayout {
 
     private boolean tabAtDefaults() {
         BeautyParams p = host.params(), d = host.defaults();
+        if (category == BeautyCatalog.Category.LIVE_MAKEUP) return sameMakeup(p, d);
         for (BeautyCatalog.Item item : items) if (Math.abs(item.get(p) - item.get(d)) > 0.005f) return false;
         return category != BeautyCatalog.Category.LIVE_SKIN || p.whiteningOverall == d.whiteningOverall;
+    }
+
+    /**
+     * Same makeup amounts (what the tab's reset changes). Compares the fields, not the looks, so
+     * makeup set outside the panel (setParams, the full panel) also lights up the reset button.
+     */
+    private static boolean sameMakeup(BeautyParams p, BeautyParams d) {
+        float[] a = {p.lipstick, p.lipGloss, p.blush, p.eyeshadow, p.eyeliner, p.eyelashes, p.lens};
+        float[] b = {d.lipstick, d.lipGloss, d.blush, d.eyeshadow, d.eyeliner, d.eyelashes, d.lens};
+        for (int i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 0.005f) return false;
+        return true;
     }
 
     // ------------------------------------------------------------ refresh
@@ -426,7 +489,9 @@ final class LivePanel extends LinearLayout {
                 dots.get(i).setBackground(isSel ? rounded(0, dp(2), ACCENT, dp(9)) : null);
             } else {
                 boolean on = item.isActive(p);
-                faces.get(i).setBackground(oval(BUTTON, isSel ? dp(2) : 0, ACCENT));
+                Drawable bg = faces.get(i).getBackground();
+                if (bg instanceof LookSwatch) ((LookSwatch) bg).setRing(isSel); // keep the painted look
+                else faces.get(i).setBackground(oval(BUTTON, isSel ? dp(2) : 0, ACCENT));
                 dots.get(i).setVisibility(on ? VISIBLE : INVISIBLE);
             }
             labels.get(i).setTextColor(isSel ? TEXT : TEXT_DIM);
@@ -550,6 +615,158 @@ final class LivePanel extends LinearLayout {
         @Override
         public void setColorFilter(ColorFilter cf) {
             paint.setColorFilter(cf);
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    /**
+     * Makeup-tab button face: the dark round button with the look painted on it, a stylised eye
+     * (eyeshadow lid, liner with a small wing) above lips in the lip colour, with a blush dot on
+     * each cheek. Looks are told apart by colour at a glance, without bundling images.
+     * {@link #setRing} adds the same accent ring as a selected round button.
+     */
+    @SuppressWarnings("deprecation") // getOpacity() is abstract, so it has to be overridden
+    private static final class LookSwatch extends Drawable {
+        private static final int EYE_WHITE = 0xFFE9E1DC;
+        private static final int IRIS = 0xFF3B2A22;
+
+        private final MakeupLook look;
+        private final float ringPx;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path lid = new Path(), eye = new Path(), liner = new Path();
+        private final Path lips = new Path(), mouthLine = new Path();
+        private final RadialGradient[] blush = new RadialGradient[2];
+        private final float[] blushX = new float[2];
+        private float cx, cy, r, u, eyeY, blushY, blushR;
+        private boolean ring;
+        private int alpha = 255;
+
+        LookSwatch(MakeupLook look, float ringPx) {
+            this.look = look;
+            this.ringPx = ringPx;
+        }
+
+        void setRing(boolean on) {
+            if (ring == on) return;
+            ring = on;
+            invalidateSelf();
+        }
+
+        @Override
+        protected void onBoundsChange(Rect b) {
+            // Paths are built once per size; draw() only paints them.
+            cx = b.exactCenterX();
+            cy = b.exactCenterY();
+            r = Math.min(b.width(), b.height()) / 2f;
+            u = r * 0.8f; // drawing radius, clear of the selection ring
+            lid.reset();
+            eye.reset();
+            liner.reset();
+            lips.reset();
+            mouthLine.reset();
+
+            // Eye in the upper half: almond opening, lid shadow above it sweeping out to the
+            // outer (right) corner, liner along the lash line ending in a small wing.
+            eyeY = cy - 0.30f * u;
+            float el = cx - 0.46f * u, er = cx + 0.46f * u;
+            eye.moveTo(el, eyeY);
+            eye.quadTo(cx, eyeY - 0.34f * u, er, eyeY);
+            eye.quadTo(cx, eyeY + 0.26f * u, el, eyeY);
+            eye.close();
+            lid.moveTo(el - 0.04f * u, eyeY + 0.01f * u);
+            lid.quadTo(cx - 0.05f * u, eyeY - 0.80f * u, er + 0.10f * u, eyeY - 0.10f * u);
+            lid.lineTo(er, eyeY);
+            lid.quadTo(cx, eyeY - 0.34f * u, el, eyeY);
+            lid.close();
+            liner.moveTo(el + 0.02f * u, eyeY - 0.01f * u);
+            liner.quadTo(cx, eyeY - 0.36f * u, er, eyeY - 0.02f * u);
+            liner.lineTo(er + 0.16f * u, eyeY - 0.15f * u);
+
+            // Lips in the lower half: cupid's bow on top, a full rounded lower lip.
+            float ly = cy + 0.42f * u, ll = cx - 0.36f * u, lr = cx + 0.36f * u;
+            lips.moveTo(ll, ly);
+            lips.cubicTo(cx - 0.28f * u, ly - 0.12f * u, cx - 0.18f * u, ly - 0.24f * u, cx - 0.09f * u, ly - 0.20f * u);
+            lips.quadTo(cx - 0.04f * u, ly - 0.19f * u, cx, ly - 0.13f * u);
+            lips.quadTo(cx + 0.04f * u, ly - 0.19f * u, cx + 0.09f * u, ly - 0.20f * u);
+            lips.cubicTo(cx + 0.18f * u, ly - 0.24f * u, cx + 0.28f * u, ly - 0.12f * u, lr, ly);
+            lips.cubicTo(cx + 0.28f * u, ly + 0.30f * u, cx - 0.28f * u, ly + 0.30f * u, ll, ly);
+            lips.close();
+            mouthLine.moveTo(ll + 0.02f * u, ly);
+            mouthLine.quadTo(cx, ly + 0.07f * u, lr - 0.02f * u, ly);
+
+            // Soft blush dots on the cheeks, between eye and lips.
+            blushY = cy + 0.12f * u;
+            blushR = 0.24f * u;
+            int c = look.blushColor();
+            for (int i = 0; i < 2; i++) {
+                blushX[i] = cx + (i == 0 ? -0.62f : 0.62f) * u;
+                blush[i] = blushR > 0f ? new RadialGradient(blushX[i], blushY, blushR,
+                        c & 0x00FFFFFF | 0xB0000000, c & 0x00FFFFFF, Shader.TileMode.CLAMP) : null;
+            }
+        }
+
+        @Override
+        public void draw(Canvas c) {
+            if (r <= 0f) return;
+            paint.setStyle(Paint.Style.FILL);
+            fill(BUTTON);
+            c.drawCircle(cx, cy, r, paint);
+
+            for (int i = 0; i < 2; i++) {
+                if (blush[i] == null) continue;
+                paint.setShader(blush[i]);
+                paint.setAlpha(alpha);
+                c.drawCircle(blushX[i], blushY, blushR, paint);
+            }
+            paint.setShader(null);
+
+            fill(look.shadowColor());
+            c.drawPath(lid, paint);
+            fill(EYE_WHITE);
+            c.drawPath(eye, paint);
+            fill(IRIS);
+            c.drawCircle(cx, eyeY - 0.02f * u, 0.11f * u, paint);
+
+            fill(look.lipColor());
+            c.drawPath(lips, paint);
+
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeWidth(0.08f * u);
+            fill(look.linerColor());
+            c.drawPath(liner, paint);
+            paint.setStrokeWidth(0.035f * u);
+            fill(BeautyCatalog.blend(look.lipColor(), 0xFF000000, 0.45f));
+            c.drawPath(mouthLine, paint);
+
+            if (ring) {
+                paint.setStrokeWidth(ringPx);
+                fill(ACCENT);
+                c.drawCircle(cx, cy, r - ringPx / 2f, paint);
+            }
+        }
+
+        /** Sets an opaque colour, scaled by the drawable's alpha. */
+        private void fill(int color) {
+            paint.setColor(color);
+            paint.setAlpha((color >>> 24) * alpha / 255);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            this.alpha = alpha;
+            invalidateSelf();
+        }
+
+        @Override
+        public void setColorFilter(ColorFilter cf) {
+            paint.setColorFilter(cf);
+            invalidateSelf();
         }
 
         @Override

@@ -24,8 +24,9 @@ import java.util.Locale;
  * Ready-made effect selector (TikTok/Snapchat style): round effect buttons, one strength slider,
  * reset and hold-to-compare. Built entirely from {@link BeautyCatalog}; no resources needed.
  *
- * <p>{@link Mode#LIVE} (default) is the three-tab panel of live-streaming apps: Skin, Reshape and
- * Filter (63 {@link ColorFilters} as thumbnails), Recover, and a red slider floating over the
+ * <p>{@link Mode#LIVE} (default) is the five-tab panel of live-streaming apps: Skin, Reshape,
+ * Makeup (whole {@link MakeupLook}s), Filter (63 {@link ColorFilters} as thumbnails) and Image
+ * (brightness, contrast, saturation, warmth), Recover, and a red slider floating over the
  * preview. It starts from {@link BeautyCatalog#liveDefaults()}. {@link Mode#SIMPLE} shows only
  * Beauty Level (0-100, moves all effects together) and seven capped effects. {@link Mode#FULL}
  * shows every category (hero looks, filters, skin, reshape, eyes, makeup) with colour swatches
@@ -59,10 +60,10 @@ public class BeautyPanelView extends LinearLayout {
         /** Every category and effect. */
         FULL,
         /**
-         * Live-streaming layout: "Skin  Reshape  Filter" tabs on a black sheet, Recover, round
-         * effect buttons, filter thumbnails, and the strength slider floating above the sheet
-         * (give the panel a transparent area over the preview for it). Starts from
-         * {@link BeautyCatalog#liveDefaults()}.
+         * Live-streaming layout: "Skin  Reshape  Makeup  Filter  Image" tabs on a black sheet,
+         * Recover, round effect buttons, painted makeup looks, filter thumbnails, and the strength
+         * slider floating above the sheet (give the panel a transparent area over the preview for
+         * it). Starts from {@link BeautyCatalog#liveDefaults()}.
          */
         LIVE
     }
@@ -320,6 +321,10 @@ public class BeautyPanelView extends LinearLayout {
         }
     }
 
+    /**
+     * Opens a tab. In {@link Mode#LIVE}: LIVE_SKIN, LIVE_RESHAPE, LIVE_MAKEUP, FILTER or LIVE_IMAGE;
+     * in the other modes: a category that mode shows. Others are ignored.
+     */
     public void selectCategory(BeautyCatalog.Category c) {
         if (mode == Mode.LIVE) {
             if (live != null) live.select(c);

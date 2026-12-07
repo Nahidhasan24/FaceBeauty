@@ -1065,6 +1065,9 @@ public final class BeautyRenderer {
         prog.set1f("uWhiteBm1", bm1);
         prog.set1f("uWhiteInvLog", (float) (1.0 / Math.log(1.0 + bm1)));
         prog.set1f("uRosy", clamp01(p.rosy));
+        prog.set1f("uTan", clamp01(p.tan));
+        prog.set4f("uImage", clamp11(p.brightness), clamp11(p.contrast), clamp11(p.saturation),
+                clamp11(p.warmth));
         int lc = p.lipColor;
         prog.set4f("uLip", Color.red(lc) / 255f, Color.green(lc) / 255f, Color.blue(lc) / 255f,
                 clamp01(p.lipstick));
@@ -1340,6 +1343,10 @@ public final class BeautyRenderer {
 
     private static float clamp(float v, float lo, float hi) {
         return Math.max(lo, Math.min(hi, v));
+    }
+
+    private static float clamp11(float v) {
+        return Math.max(-1f, Math.min(1f, v));
     }
 
     private static float clamp01(float v) {

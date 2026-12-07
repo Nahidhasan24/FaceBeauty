@@ -18,7 +18,8 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * The live panel over a still photo instead of the camera, for screenshots and demos:
  * adb shell am start -n com.facebeauty.sample/.DemoRenderActivity --es panel demo/bd_f/060.png
- * Optional: --es tab FILTER (or LIVE_SKIN, LIVE_RESHAPE). Every change re-renders the photo.
+ * Optional: --es tab FILTER (or LIVE_SKIN, LIVE_RESHAPE, LIVE_MAKEUP, LIVE_IMAGE).
+ * Every change re-renders the photo.
  */
 object PanelShowcase {
 

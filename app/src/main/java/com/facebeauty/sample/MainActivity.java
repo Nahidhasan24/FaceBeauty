@@ -260,7 +260,7 @@ public class MainActivity extends ComponentActivity {
         addButton(row, "Photo", v -> pickPhoto.launch(new PickVisualMediaRequest.Builder()
                 .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE)
                 .build()));
-        // Cycles the panel layouts: simple -> full -> live (Skin / Reshape / Filter).
+        // Cycles the panel layouts: simple -> full -> live (Skin / Reshape / Makeup / Filter / Image).
         addButton(row, "Panel", v -> {
             BeautyPanelView beautyPanel = findViewById(R.id.beautyPanel);
             BeautyPanelView.Mode next = BeautyPanelView.Mode.values()[

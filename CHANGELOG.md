@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+* New: live panel **Makeup** and **Image** tabs. The live panel now has five tabs, **Skin / Reshape / Makeup / Filter / Image**, and still opens on Skin. Makeup: the 11 makeup looks as round swatches (a painted eye and lips in the look's colours), one look at a time; the slider is its strength (a first tap gives 80) and the tab's reset button removes the makeup. Image: Brightness, Contrast, Saturation and Warmth, two-way sliders (-100..100, 0 = off).
+* New: `MakeupLook`, 11 ready-made makeup looks: `NUDE`, `SOFT_PINK`, `CORAL`, `KAJAL`, `DOE_EYES`, `PARTY`, `SMOKY`, `BERRY`, `BRIDAL`, and for men `GROOMED` and `SHARP` (`forMen`). Unlike `HeroFilter`, a look sets only lips, gloss, blush, eyeshadow, eyeliner, lashes and lenses, so it goes on top of the user's skin, reshape and filter. `apply(params, intensity)`, `intensityIn(params)`, `MakeupLook.of(params)`, `find(id)`, `clear(params)`. `BeautyParams.makeupLook` / `makeupIntensity` record the look, saved in JSON (`makeupLook`).
+* New: `BeautyParams.tan`, a sun-kissed tan on skin only (warmer, golden-brown, about 10 % deeper; the neck follows like whitening). The live Skin tab has **Tan** after Ruddy (100 = `tan` 0.8), and the full panel's Skin tab has it too.
+* New: image adjustments over the whole frame, after the colour look: `BeautyParams.brightness` (gamma curve), `contrast` (S-curve), `saturation` (extra colour goes mostly to dull pixels and less to skin, so faces never turn orange) and `warmth` (mid-tones only, blacks and whites stay neutral). All -1..1 with 0 = unchanged; none clips. `clearImage()` resets them.
+* New: `BeautyCatalog.Category.LIVE_MAKEUP`, `LIVE_IMAGE` (not in the full panel), and items `live_tan`, `tan`, `live_brightness`, `live_contrast`, `live_saturation`, `live_warmth` and one per `MakeupLook` id (`makeup_nude` ... `makeup_sharp`).
+* Changed: `clearSkin()` also turns off `tan`; `clearMakeup()` also forgets the makeup look. `BeautyCatalog.liveDefaults()` is unchanged.
+
 ## 1.3.1
 
 * Docs: live panel screenshot (`docs/images/live-panel.webp`) in the README and the effect-selector guide. The sample's `DemoRenderActivity --es panel <image>` shows the live panel over a still photo instead of the camera.

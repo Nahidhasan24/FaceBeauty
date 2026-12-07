@@ -219,6 +219,8 @@ final class Shaders {
             + "uniform float uWhiteBm1;\n"
             + "uniform float uWhiteInvLog;\n"
             + "uniform float uRosy;\n"
+            + "uniform float uTan;\n"
+            + "uniform vec4 uImage;\n"      // brightness, contrast, saturation, warmth (-1..1)
             + "uniform vec4 uLip;\n"
             + "uniform float uGloss;\n"
             + "uniform float uTeeth;\n"
@@ -357,6 +359,10 @@ final class Shaders {
             + "  if (uSkinTint.a > 0.0 && tone > 0.001) {\n"
             + "    c = mix(c, softLight(clamp(c, 0.0, 1.0), uSkinTint.rgb), tone * uSkinTint.a);\n"
             + "  }\n"
+            // Tan: multiply by a bronze so skin gets warmer, golden-brown and ~10 % deeper.
+            + "  if (uTan > 0.0 && tone > 0.001) {\n"
+            + "    c = mix(c, c * vec3(0.96, 0.83, 0.70), tone * uTan);\n"
+            + "  }\n"
             // Highlight: soft screen-like lift on nose bridge, cheekbones, chin.
             + "  c += (1.0 - c) * (rg.b * uRetouch.z * 0.22);\n"
             // Eye whites: brighten and neutralise bright pixels inside the real eye opening.
@@ -408,6 +414,22 @@ final class Shaders {
             + "  c = clamp(c, 0.0, 1.0);\n"
             // 6. Colour look over the whole frame.
             + "  if (uGrade > 0.0) c = mix(c, applyLut(c), uGrade);\n"
+            // 7. Image adjustments over the whole frame; none of them clips.
+            + "  if (dot(abs(uImage), vec4(1.0)) > 0.0) {\n"
+            // Brightness: a gamma curve.
+            + "    c = pow(max(c, 0.0), vec3(exp2(-0.6 * uImage.x)));\n"
+            // Contrast: S-curve up, flatter toward mid-grey down.
+            + "    float k = uImage.y;\n"
+            + "    c = k > 0.0 ? mix(c, c * c * (3.0 - 2.0 * c), k * 0.7) : mix(c, 0.5 + (c - 0.5) * 0.7, -k);\n"
+            // Saturation: more colour goes mostly to dull pixels and less to skin, so faces
+            // never turn orange; less colour is a plain blend toward grey.
+            + "    float sat = max(max(c.r, c.g), c.b) - min(min(c.r, c.g), c.b);\n"
+            + "    float sv = uImage.z > 0.0 ? uImage.z * (1.0 - sat) * (1.0 - 0.5 * tone) : uImage.z;\n"
+            + "    c = mix(vec3(luma(c)), c, 1.0 + sv);\n"
+            // Warmth: amber/blue shift on the mid-tones; blacks and whites stay neutral.
+            + "    c += uImage.w * vec3(0.07, 0.015, -0.07) * c * (1.0 - c) * 4.0;\n"
+            + "    c = clamp(c, 0.0, 1.0);\n"
+            + "  }\n"
             + "  gl_FragColor = vec4(c, 1.0);\n"
             + "}\n";
 

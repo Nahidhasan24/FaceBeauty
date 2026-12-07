@@ -25,17 +25,19 @@ Every slider is capped (the right-hand column), so even 100 stays natural and us
 * one strength slider, which is two-way (−/+) for items like chin length
 * colour swatches for colour effects
 
-<p align="center"><img src="images/live-panel.webp" width="560" alt="Live mode: Skin tab and Filter tab"></p>
+<p align="center"><img src="images/live-panel.webp" width="560" alt="Live mode: Skin tab and Filter tab (screenshot from 1.3.1, before the Makeup and Image tabs)"></p>
 
-**Live (default, `BeautyPanelView.Mode.LIVE`).** The three-tab panel of live-streaming apps:
-* a red strength slider floating above the panel, with a value bubble while dragging (two-way for Chin, Forehead, Nose long, Mouth, Eye space). Give the panel's top ~58 dp a view of the preview: that strip is see-through and passes taps through.
-* a black sheet with **Skin  Reshape  Filter** tabs and **Recover** (back to the starting look)
-* **Skin**: Fine smooth, Whiten (with an **Overall | Skin** switch: whole frame or skin only), Ruddy, Clarity, Face 3D, Eye brighten, Tooth whiten, Dark circles, Wrinkles
+**Live (default, `BeautyPanelView.Mode.LIVE`).** The tabbed panel of live-streaming apps:
+* a red strength slider floating above the panel, with a value bubble while dragging (two-way for Chin, Forehead, Nose long, Mouth, Eye space and the Image sliders). Give the panel's top ~58 dp a view of the preview: that strip is see-through and passes taps through.
+* a black sheet with **Skin  Reshape  Makeup  Filter  Image** tabs (it opens on Skin) and **Recover** (back to the starting look)
+* **Skin**: Fine smooth, Whiten (with an **Overall | Skin** switch: whole frame or skin only), Ruddy, Tan, Clarity, Face 3D, Eye brighten, Tooth whiten, Dark circles, Wrinkles
 * **Reshape**: Cheek thin, V face, Cheek small, Cheekbones, Eye enlarge, Chin, Forehead, Nose thin, Nose long, Mouth, Eye space
-* the first round button of Skin and Reshape resets just that tab; a pink dot marks effects that are on
+* **Makeup**: the 11 [makeup looks](effects.md#makeup-looks) (Nude, Soft pink, Coral, Kajal, Doe eyes, Party, Smoky, Berry, Bridal, and Groomed and Sharp for men) as round swatches painted with the look's eye and lip colours. One look at a time; it goes on top of the Skin, Reshape and Filter settings. The slider is the look's strength (a first tap gives 80).
+* the first round button of Skin, Reshape and Makeup resets just that tab (on Makeup it removes the makeup); a pink dot marks effects that are on
 * **Filter**: Origin (no filter), then the 63 [`ColorFilters`](effects.md#live-filters) as square thumbnails. A filter starts at 40 the first time it is picked and remembers its strength after that.
+* **Image**: Brightness, Contrast, Saturation, Warmth over the whole frame ([Image](effects.md#image)), two-way sliders from −100 to 100 with 0 = off
 
-Every Skin and Reshape slider is capped like the simple panel's, so 100 stays natural. The starting look (and what Recover restores) is `BeautyCatalog.liveDefaults()`: Fine smooth 70, Whiten 30 (Overall), Ruddy 35, filter Pink 6 at 40. The panel opens with it; if the params were never changed, switching back to LIVE also applies it. The thumbnails are rendered off the main thread from a small painted portrait; `panel.setFilterPreview(bitmap)` uses your own image (a ~96 px square portrait works best).
+Every Skin and Reshape slider is capped like the simple panel's, so 100 stays natural (Tan 100 = `tan` 0.8). The starting look (and what Recover restores) is `BeautyCatalog.liveDefaults()`: Fine smooth 70, Whiten 30 (Overall), Ruddy 35, filter Pink 6 at 40. The panel opens with it; if the params were never changed, switching back to LIVE also applies it. The thumbnails are rendered off the main thread from a small painted portrait; `panel.setFilterPreview(bitmap)` uses your own image (a ~96 px square portrait works best).
 
 ```kotlin
 videoProcessor.setParams(panel.params)          // the starting look
@@ -140,6 +142,8 @@ fun BeautyTab(category: BeautyCatalog.Category, params: BeautyParams, onChange: 
 | `isActive(params)` | Effect currently on |
 | `isLook`, `look`, `isSelectedLook(params)`, `previewColor()` | Filters: the grade, whether it is applied, and a preview swatch colour |
 | `isHero()` | A whole `HeroFilter` look: `set` replaces every other effect, `get` is its intensity while it is the applied look |
+
+The live panel's tabs are the categories `LIVE_SKIN`, `LIVE_RESHAPE`, `LIVE_MAKEUP`, `FILTER` and `LIVE_IMAGE` (the full panel does not show them). Live item ids include `live_tan`, `live_brightness`, `live_contrast`, `live_saturation`, `live_warmth` and the `MakeupLook` ids (`makeup_nude` ... `makeup_sharp`).
 
 Other helpers: `BeautyCatalog.items(category)`, `BeautyCatalog.all()`, `BeautyCatalog.find(id)`, and the palettes `LIP_COLORS`, `BLUSH_COLORS`, `SHADOW_COLORS`, `LINER_COLORS`, `LENS_COLORS`, `LASH_COLORS`, `SKIN_TONES`.
 
