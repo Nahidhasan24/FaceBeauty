@@ -18,7 +18,8 @@ import kotlin.concurrent.thread
 /**
  * Offline renderer for README media. Push frames to files/demo/<clip>/NNN.png, then
  * adb shell am start -n com.facebeauty.sample/.DemoRenderActivity
- * Outputs files/out/<clip>/<look>/NNN.jpg for every look below.
+ * Outputs files/out/<clip>/<look>/NNN.jpg for every look below. `--es looks` also takes
+ * [TestLooks] names and groups (none, tan, makeup_party, sticker_cat, makeup, stickers...).
  */
 class DemoRenderActivity : ComponentActivity() {
 
@@ -108,14 +109,19 @@ class DemoRenderActivity : ComponentActivity() {
         thread(name = "demo-render") {
             // Optional filters: --es clips 4756,4535 --es looks eyes,glam
             val onlyClips = intent.getStringExtra("clips")?.split(",")?.toSet()
-            val onlyLooks = intent.getStringExtra("looks")?.split(",")?.toSet()
+            val onlyLooks = intent.getStringExtra("looks")?.split(",")?.map { it.trim() }
+            // Names this class does not define come from TestLooks (makeup_party, tan, sticker_cat,
+            // groups such as makeup or stickers), the same looks VideoLiveActivity runs.
+            val extra = onlyLooks.orEmpty().filter { it !in looks }.let { TestLooks.expand(it) }
+                .mapNotNull { n -> TestLooks.make(n)?.let { p -> n to { p.copy() } } }
+            val todo = looks.entries.map { it.key to it.value }
+                .filter { onlyLooks == null || it.first in onlyLooks } + extra
             val root = File(filesDir, "demo")
             val clips = root.listFiles()?.filter { it.isDirectory && (onlyClips == null || it.name in onlyClips) }
                 ?.sortedBy { it.name }.orEmpty()
             for (clip in clips) {
                 val frames = clip.listFiles { f -> f.name.endsWith(".png") }?.sortedBy { it.name }.orEmpty()
-                for ((name, make) in looks) {
-                    if (onlyLooks != null && name !in onlyLooks) continue
+                for ((name, make) in todo) {
                     val out = File(filesDir, "out/${clip.name}/$name").apply { mkdirs() }
                     // One processor per sequence: tracking restarts cleanly for every look.
                     val processor = BeautyImageProcessor(this, BeautyConfig.forPhotos().apply { maxFaces = 1 })

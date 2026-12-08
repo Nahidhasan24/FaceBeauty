@@ -36,6 +36,14 @@ ffmpeg -i demo.mp4 -c:v libx264 -preset veryslow -crf 26 -pix_fmt yuv420p -movfl
 ffmpeg -i demo.mp4 -filter_complex "[0]trim=2.2:9.5,setpts=PTS-STARTPTS[a];[0]trim=16.68:21.08,setpts=PTS-STARTPTS[b];[a][b]concat=n=2:v=1,fps=25,scale=300:-2:flags=lanczos[v]" -map "[v]" -c:v libwebp -q:v 45 -compression_level 6 -loop 0 live-filters.webp
 ```
 
+**Makeup and stickers** ([`docs/images/makeup-before-after.jpg`](../../docs/images/makeup-before-after.jpg), [`docs/images/stickers.webp`](../../docs/images/stickers.webp)): `--es looks` also takes the sample's `TestLooks` names (`none`, `tan`, `makeup_party`, `sticker_cat`...).
+
+```sh
+adb shell am start -n com.facebeauty.sample/.DemoRenderActivity --es clips bd_f,bd_m   --es looks none,default,tan,brows,brow_up,makeup_soft_pink,makeup_party,makeup_bridal,makeup_smoky,makeup_groomed,sticker_angel_halo,sticker_fire_aura,sticker_snowfall,sticker_cat,sticker_butterflies,sticker_love_burst
+```
+
+The before/after grid is frame 060 of each clip, face crops 320x400 at (215, 300) for `bd_f` and (150, 120) for `bd_m`, scaled to 240x300. The sticker animation is every second frame of `bd_f` (Fire: `bd_m`), cropped to the head, 3x2 tiles of 210x276, 80 ms a frame, WebP quality 55.
+
 **Panel screenshots** ([`docs/images/live-panel.webp`](../../docs/images/live-panel.webp)): the sample app shows the live panel over a still frame instead of the camera, re-rendering it on every change, with filter thumbnails made from the same face.
 
 ```sh

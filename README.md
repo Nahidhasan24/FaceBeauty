@@ -7,8 +7,8 @@ Real-time, on-device face beautification for Android: skin retouch, face reshape
 <p align="center"><img src="docs/images/hero.webp" width="640" alt="Original video next to FaceBeauty looks: Natural, White, Golden, Glam makeup, Lenses and lashes, Reshape"></p>
 
 * **On-device.** Nothing leaves the phone. MediaPipe's 478-point face landmarks run on the CPU; every effect is a GPU shader.
-* **Fast on budget hardware.** Measured on a Helio G85 / Mali-G52 phone: 24 fps camera-in and video-out, about 10–14 ms of GPU per frame with every effect on.
-* **Frame-accurate.** Makeup, lipstick and reshaping are computed from the landmarks of the *same* frame, so they never slide off the face, even when the landmark model is slower than the camera.
+* **Fast on budget hardware.** Measured on a Helio G85 / Mali-G52 phone (vivo Y17s): a 30 fps live preview with every look, makeup and sticker, and about 12–19 ms of GPU per 720p frame.
+* **Stays on the face.** Makeup is decided per pixel from each frame inside soft landmark regions, and the preview interpolates landmarks between detections, so lipstick and liner stay on the real lips and lash line even when the landmark model (50–100 ms on that phone) is slower than the camera.
 * **Ready-made UI.** A TikTok-style effect selector (`BeautyPanelView`), which opens as the Skin / Reshape / Makeup / Filter / Image panel of live-streaming apps (`Mode.LIVE`; `Mode.SIMPLE` and `Mode.FULL` are one call away), or build your own from `BeautyCatalog`.
 * **Java and Kotlin.** The library is written in Java. Every example below is shown in both languages, and the **[Java guide](docs/java.md)** walks through every integration in Java.
 
@@ -41,6 +41,18 @@ The live panel's starting look (`BeautyCatalog.liveDefaults()`: Fine smooth, Whi
 
 <sub>Source footage: free stock clips from [Pexels](https://www.pexels.com): [Elegant Bengali Woman in Traditional Saree Outdoors](https://www.pexels.com/video/elegant-bengali-woman-in-traditional-saree-outdoors-40290378/) by Capture Point and [Young Man in Traditional Attire in Green Forest](https://www.pexels.com/video/young-man-in-traditional-attire-in-green-forest-35203853/) by Mahadi Hassan Molla, used under the [Pexels license](https://www.pexels.com/license/).</sub>
 
+### Makeup, tan and brows
+
+<p align="center"><img src="docs/images/makeup-before-after.jpg" width="720" alt="Original next to Tan and the Soft Pink, Party, Bridal and Smoky makeup looks on a woman; Original next to the live beauty look, Tan, Brows, the Groomed look and Brow lift on a man"></p>
+
+Original (left) and the live panel's starting look with one change each: [makeup looks](docs/effects.md#makeup-looks) at 100, Tan, Brows and Brow lift. Lipstick is a tint that keeps the lip's own shading; liner and lashes deepen the real lash line, with no painted strokes.
+
+### AR stickers
+
+<p align="center"><img src="docs/images/stickers.webp" width="480" alt="Animated AR stickers: Angel with a glowing halo and wings, Fire, Snow, Kitty, Butterfly and Love Burst"></p>
+
+[Stickers](docs/effects.md#stickers) move with the face: springy ears, glowing halos, falling snow and hearts, flames. Both images were rendered on a phone from the clips above with `DemoRenderActivity` (see [`tools/live-demo`](tools/live-demo/README.md)).
+
 ## Install (JitPack)
 
 ```kotlin
@@ -55,9 +67,9 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.github.Nahidhasan24.FaceBeauty:beauty:1.3.1")
+    implementation("com.github.Nahidhasan24.FaceBeauty:beauty:1.4.0")
     // Only for LiveKit video calls (your app provides io.livekit:livekit-android):
-    implementation("com.github.Nahidhasan24.FaceBeauty:beauty-livekit:1.3.1")
+    implementation("com.github.Nahidhasan24.FaceBeauty:beauty-livekit:1.4.0")
 }
 
 android {
@@ -78,8 +90,8 @@ dependencyResolutionManagement {
 }
 
 dependencies {
-    implementation 'com.github.Nahidhasan24.FaceBeauty:beauty:1.3.1'
-    implementation 'com.github.Nahidhasan24.FaceBeauty:beauty-livekit:1.3.1'   // LiveKit only
+    implementation 'com.github.Nahidhasan24.FaceBeauty:beauty:1.4.0'
+    implementation 'com.github.Nahidhasan24.FaceBeauty:beauty-livekit:1.4.0'   // LiveKit only
 }
 
 android {
