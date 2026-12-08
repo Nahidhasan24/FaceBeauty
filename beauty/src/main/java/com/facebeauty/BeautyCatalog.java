@@ -192,6 +192,8 @@ public final class BeautyCatalog {
     public static final int[] LENS_COLORS = {
             0xFF6E4B2A, 0xFF9C7A3C, 0xFF8A9AA8, 0xFF4F86C6, 0xFF5E9E6E, 0xFF8E6BBF};
     public static final int[] LASH_COLORS = {0xFF100C0C, 0xFF3E2723};
+    /** Brow powder: black-brown, dark brown (default), brown, soft brown, grey-black. */
+    public static final int[] BROW_COLORS = {0xFF2B201C, 0xFF3E2C23, 0xFF5A4030, 0xFF7A5C4A, 0xFF3A3A3C};
     public static final int[] SKIN_TONES = {0xFFE8B060, 0xFFFFC4A8, 0xFFFFE4E1, 0xFFC68A55, 0xFFF4A7B9};
 
     // ------------------------------------------------------------ simple panel
@@ -320,6 +322,7 @@ public final class BeautyCatalog {
 
         Category s = Category.SKIN;
         slider(l, "smooth", "Smooth", "✨", s, 0.5f, p -> p.smoothing, (p, v) -> p.smoothing = v);
+        slider(l, "blemish", "Blemish", "🩹", s, 0.6f, p -> p.blemish, (p, v) -> p.blemish = v);
         slider(l, "whiten", "Whiten", "🤍", s, 0.35f, p -> p.whitening, (p, v) -> p.whitening = v);
         color(l, "skin_tone", "Skin tone", "🎨", s, 0.35f, SKIN_TONES,
                 p -> p.skinTintAmount, (p, v) -> p.skinTintAmount = v,
@@ -344,6 +347,7 @@ public final class BeautyCatalog {
         bipolar(l, "nose_length", "Nose length", "↧", r, p -> p.noseLength, (p, v) -> p.noseLength = v);
         bipolar(l, "mouth", "Mouth", "👄", r, p -> p.mouthSize, (p, v) -> p.mouthSize = v);
         bipolar(l, "eye_distance", "Eye distance", "↔", r, p -> p.eyeDistance, (p, v) -> p.eyeDistance = v);
+        bipolar(l, "brow_lift", "Brow lift", "⤴", r, p -> p.browLift, (p, v) -> p.browLift = v);
 
         Category e = Category.EYES;
         slider(l, "eyes_big", "Big eyes", "👁", e, 0.3f, p -> p.eyeEnlarge, (p, v) -> p.eyeEnlarge = v);
@@ -370,6 +374,8 @@ public final class BeautyCatalog {
                 p -> p.eyeliner, (p, v) -> p.eyeliner = v, p -> p.eyelinerColor, (p, c) -> p.eyelinerColor = c);
         color(l, "makeup_lashes", "Lashes", "🪶", m, 0.6f, LASH_COLORS,
                 p -> p.eyelashes, (p, v) -> p.eyelashes = v, p -> p.eyelashColor, (p, c) -> p.eyelashColor = c);
+        color(l, "brows", "Brows", "⌒", m, 0.5f, BROW_COLORS,
+                p -> p.brows, (p, v) -> p.brows = v, p -> p.browColor, (p, c) -> p.browColor = c);
         slider(l, "teeth", "Teeth", "😁", m, 0.5f, p -> p.teethWhiten, (p, v) -> p.teethWhiten = v);
 
         // Simple panel: Beauty Level first, then the seven effects, each scaled to its safe max.
@@ -385,6 +391,8 @@ public final class BeautyCatalog {
         Category ls = Category.LIVE_SKIN;
         capped(l, "live_smooth", "Fine smooth", "✨", ls, 0.7f, 0.85f, false,
                 p -> p.smoothing, (p, v) -> p.smoothing = v);
+        capped(l, "live_blemish", "Acne", "🩹", ls, 0.6f, 0.90f, false,
+                p -> p.blemish, (p, v) -> p.blemish = v);
         capped(l, LIVE_WHITEN, "Whiten", "🤍", ls, 0.5f, 0.60f, false,
                 p -> p.whitening, (p, v) -> p.whitening = v);
         capped(l, "live_ruddy", "Ruddy", "🌸", ls, 0.5f, 0.60f, false, p -> p.rosy, (p, v) -> p.rosy = v);
@@ -401,6 +409,7 @@ public final class BeautyCatalog {
                 p -> p.darkCircles, (p, v) -> p.darkCircles = v);
         capped(l, "live_wrinkles", "Wrinkles", "〰", ls, 0.5f, 0.70f, false,
                 p -> p.smileLines, (p, v) -> p.smileLines = v);
+        capped(l, "live_brows", "Brows", "⌒", ls, 0.5f, 0.80f, false, p -> p.brows, (p, v) -> p.brows = v);
 
         Category lr = Category.LIVE_RESHAPE;
         capped(l, "live_cheek_thin", "Cheek thin", "💎", lr, 0.4f, 0.5f, false,
@@ -421,6 +430,8 @@ public final class BeautyCatalog {
         capped(l, "live_mouth", "Mouth", "👄", lr, 0f, 0.5f, true, p -> p.mouthSize, (p, v) -> p.mouthSize = v);
         capped(l, "live_eye_space", "Eye space", "↔", lr, 0f, 0.5f, true,
                 p -> p.eyeDistance, (p, v) -> p.eyeDistance = v);
+        capped(l, "live_brow_lift", "Brow lift", "⤴", lr, 0f, 0.5f, true,
+                p -> p.browLift, (p, v) -> p.browLift = v);
 
         // Whole makeup looks. A look owns only the makeup fields, so it stacks on skin and filter;
         // the panel draws each button as a swatch of the look's colours, hence no icon.

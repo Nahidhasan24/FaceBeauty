@@ -18,6 +18,11 @@ import java.util.concurrent.ConcurrentLinkedQueue;
  * <p>GL thread only, except {@link #setParams}. Usage per camera frame: {@link #submit}, release
  * the camera frame, then {@link #drain}. Also call {@link #drain} when the tracker reports a
  * result ({@link FaceTracker#setListener}), since that is what makes queued frames ready.
+ *
+ * <p>Live previews use {@link #drainPreview} instead: one frame drawn per camera frame, a short
+ * constant number of frames behind the camera, with landmarks interpolated where a later
+ * detection already exists and extrapolated a little where not (see {@link PreviewPacer}). The
+ * preview then always runs at the camera's frame rate, whatever the model's speed.
  */
 public final class SyncedBeautyRenderer {
 
@@ -29,6 +34,15 @@ public final class SyncedBeautyRenderer {
     private static final int MAX_RESULTS = 16;
     /** Never draw a frame with landmarks older than this, even for a still face. */
     private static final long STILL_MAX_GAP_NS = 200_000_000L;
+    /**
+     * Extrapolation limits. Measured on a talking-head video with 55-80 ms detections: continuing
+     * the last motion at 0.8x for at most 120 ms halves the error of simply reusing the newest
+     * landmarks; further ahead the guess is worse than no guess on head turns.
+     */
+    private static final float PREDICT_GAIN = 0.8f;
+    private static final long PREDICT_MAX_AHEAD_NS = 120_000_000L;
+    /** Two detections further apart than this do not give a usable velocity. */
+    private static final long PREDICT_MAX_GAP_NS = 250_000_000L;
 
     private final BeautyConfig config;
     private final FaceTracker tracker;
@@ -41,6 +55,11 @@ public final class SyncedBeautyRenderer {
     private FaceFrame newest;
     private float faceSpeedPx = Float.MAX_VALUE;
     private long lastFeedNs;
+    /** Capture time and arrival of the frame now with the model, to measure landmark latency. */
+    private long fedTs = Long.MIN_VALUE;
+    private long fedArrivalNs;
+    private final PreviewPacer pacer;
+    private final AlignmentProbe probe = new AlignmentProbe();
 
     // GL thread.
     private final Fbo[] slots;
@@ -73,13 +92,17 @@ public final class SyncedBeautyRenderer {
         renderer = new BeautyRenderer(config, null);
         renderer.asyncLut = true;
         // Interpolation already smooths over time; keep the jitter filter light so it adds no lag.
-        tracker.setSmoothing(3f, 40f);
+        // A faster speed estimate (4 Hz instead of 1) stops it trailing at motion onset (mouth
+        // opening, head starting to turn); simulated on a talking-head clip this lowers the
+        // lip/eye error by about 10 % for 5 % more jitter.
+        tracker.setSmoothing(6f, 40f, 4f);
         tracker.setListener(frame -> {
             incoming.add(frame);
             if (onLandmarks != null) onLandmarks.run();
         });
+        pacer = new PreviewPacer(config.maxPreviewDelayMs * 1_000_000L);
         // Enough slots for max delay at 30 fps plus headroom.
-        int n = Math.max(3, (int) Math.ceil(maxDelayMs / 33.0) + 2);
+        int n = Math.max(3, (int) Math.ceil(Math.max(maxDelayMs, config.maxPreviewDelayMs) / 33.0) + 2);
         slots = new Fbo[n];
         slotTs = new long[n];
         slotArrival = new long[n];
@@ -99,6 +122,9 @@ public final class SyncedBeautyRenderer {
         newest = null;
         faceSpeedPx = Float.MAX_VALUE;
         lastFeedNs = 0;
+        fedTs = Long.MIN_VALUE;
+        pacer.reset();
+        probe.reset();
     }
 
     /** Draws a finished frame (e.g. the target texture of {@link #drain}) onto the screen. */
@@ -141,6 +167,8 @@ public final class SyncedBeautyRenderer {
      * while the face holds still). Also completes an in-flight async readback.
      */
     private void feedNewestIfIdle() {
+        // Take finished results first: they are matched to the frame now with the model (latency).
+        collectResults();
         if (renderer.pollReadback(tracker)) return;
         if (count == 0 || !tracker.isIdle()) return;
         int slot = (head + count - 1) % slots.length;
@@ -152,12 +180,21 @@ public final class SyncedBeautyRenderer {
         }
         slotFed[slot] = true;
         lastFeedNs = now;
+        fedTs = slotTs[slot];
+        fedArrivalNs = slotArrival[slot];
         renderer.feedTracker(tracker, slots[slot].texture, false, identity, width, height, slotTs[slot]);
     }
 
-    /** Lets a finished async readback reach the model without waiting for the next frame. */
-    void pollTracker() {
+    /**
+     * Lets a finished async readback reach the model, and gives the model the newest frame if it
+     * is idle, without waiting for the next camera frame.
+     *
+     * @return true while a detection readback is still in flight on the GPU: poll again shortly
+     *         (a few ms), otherwise the model idles until the next camera frame
+     */
+    public boolean pollTracker() {
         feedNewestIfIdle();
+        return renderer.isReadbackPending();
     }
 
     /**
@@ -207,6 +244,75 @@ public final class SyncedBeautyRenderer {
         }
     }
 
+    /**
+     * Live-preview pacing: call on every GL wake-up, with {@code newFrame} true right after
+     * {@link #submit} of a new camera frame. Draws exactly one frame per camera frame, a few
+     * frames behind the newest (see {@link PreviewPacer}), so the preview keeps the camera's
+     * frame rate even when the landmark model is several times slower. Older queued frames are
+     * dropped (they would never reach the screen). Wake-ups without a new frame (new landmarks)
+     * only feed the model.
+     *
+     * @return true if a frame was drawn into {@code target}
+     */
+    public boolean drainPreview(BeautyRenderer.Target target, Output out, boolean newFrame) {
+        feedNewestIfIdle();
+        collectResults();
+        if (!newFrame || count == 0) return false;
+        int newestSlot = (head + count - 1) % slots.length;
+        pacer.onFrame(slotArrival[newestSlot]);
+        // Always the full delay, even for a still face or none: every change of the delay
+        // repeats or skips a frame, and measured on a talking-head video, winding it down while
+        // the face looked still (as the video pipelines skip their wait) cost 1-2 fps in repeated
+        // frames and doubled the lip/eyelid error at motion onset (p90 10-12 px vs 5-8 px).
+        int behind = pacer.next();
+        // Not enough frames queued yet (start, or the delay just grew by a step): show nothing
+        // new this time, so the queue fills up to the delay. Drawing the newest frame instead
+        // would empty the queue every time and the delay would never take effect.
+        if (count - 1 < behind) return false;
+        int i = count - 1 - behind;
+        int slot = (head + i) % slots.length;
+        FaceFrame faces = facesFor(slot, true, SystemClock.elapsedRealtimeNanos());
+        if (faces == null) faces = FaceFrame.EMPTY;
+        if (slotFed[slot]) {
+            if (hasResult(slotTs[slot])) probe.drawnExact();
+            else probe.drawn(slotTs[slot], faces, newest);
+        }
+        renderSlot(slot, faces, target, out);
+        head = (slot + 1) % slots.length;
+        count -= i + 1;
+        pruneResults(count > 0 ? slotTs[head] : slotTs[slot]);
+        return true;
+    }
+
+    private boolean hasResult(long ts) {
+        for (int i = results.size() - 1; i >= 0; i--) {
+            if (results.get(i).timestampNs == ts) return true;
+        }
+        return false;
+    }
+
+    /** Frames the preview currently runs behind the camera ({@link #drainPreview}). */
+    public int getPreviewDelayFrames() {
+        return pacer.delayFrames();
+    }
+
+    /** Smoothed time from a frame's arrival to its landmarks, ms. */
+    public float getLandmarkLatencyMs() {
+        return pacer.latencyMs();
+    }
+
+    /**
+     * Diagnostics for the preview ({@link #drainPreview}): how far the landmarks a frame was
+     * drawn with were from the landmarks later detected for that very frame, in input pixels
+     * (mean over all landmarks), since the last call, over the frames the model saw. {mean,
+     * 95th percentile, mean of the predicted frames had the newest landmarks been used unchanged,
+     * frames, of which drawn with predicted landmarks, largest lip/eyelid point error: median,
+     * 90th percentile}. Frames drawn with their own landmarks count as 0.
+     */
+    public float[] takeAlignmentStats() {
+        return probe.take();
+    }
+
     private boolean drainOne(BeautyRenderer.Target target, Output out, boolean force) {
         collectResults();
         int slot = head;
@@ -225,20 +331,31 @@ public final class SyncedBeautyRenderer {
         out.onFrameRendered(slotTs[slot]);
     }
 
-    /** Landmarks to draw {@code slot} with, or null if it should keep waiting for them. */
+    /**
+     * Landmarks to draw {@code slot} with, or null if it should keep waiting for them. Drawn
+     * without its own landmarks (forced, waited too long), a frame gets the newest ones moved
+     * along the face's recent motion rather than the stale ones as they are.
+     */
     private FaceFrame facesFor(int slot, boolean force, long nowNs) {
         long ts = slotTs[slot];
+        FaceFrame prev = null;
         FaceFrame before = null;
         FaceFrame after = null;
         for (FaceFrame r : results) {
-            if (r.timestampNs <= ts) before = r;
+            if (r.timestampNs <= ts) {
+                prev = before;
+                before = r;
+            }
             if (r.timestampNs >= ts && after == null) after = r;
         }
         if (after != null) return lerp.interpolate(before != null ? before : after, after, ts);
         // A still face is where it was at the last detection: draw now instead of waiting.
         if (before != null && isStill(ts - before.timestampNs)) return before;
         boolean waitedTooLong = nowNs - slotArrival[slot] > maxDelayNs;
-        if (force || waitedTooLong || !tracker.isReady()) return before != null ? before : FaceFrame.EMPTY;
+        if (force || waitedTooLong || !tracker.isReady()) {
+            if (before == null) return FaceFrame.EMPTY;
+            return lerp.extrapolate(prev, before, ts, PREDICT_GAIN, PREDICT_MAX_AHEAD_NS, PREDICT_MAX_GAP_NS);
+        }
         return null;
     }
 
@@ -252,6 +369,11 @@ public final class SyncedBeautyRenderer {
     private void collectResults() {
         FaceFrame f;
         while ((f = incoming.poll()) != null) {
+            if (f.timestampNs == fedTs) {
+                pacer.onLatency(SystemClock.elapsedRealtimeNanos() - fedArrivalNs);
+                fedTs = Long.MIN_VALUE;
+            }
+            probe.detected(f, width, height);
             if (newest != null && f.timestampNs > newest.timestampNs) faceSpeedPx = speedPx(newest, f);
             newest = f;
             results.add(f);
@@ -259,9 +381,14 @@ public final class SyncedBeautyRenderer {
         }
     }
 
+    /** Lip and eyelid points: where makeup sits and what moves most while the head holds still. */
+    private static final int[][] KEY_POINTS = {FaceRegions.LIPS_OUTER, FaceRegions.LIPS_INNER,
+            FaceRegions.LEFT_EYE, FaceRegions.RIGHT_EYE};
+
     /**
      * How fast the face moved between two detections, in px/s: the larger of the mean landmark
-     * shift and the mean lip shift (talking moves the lips while the head stays put).
+     * shift and the largest single lip or eyelid shift. A mean hides a mouth opening or a blink
+     * (most points stay put), and lipstick drawn with stale landmarks then lands beside the lips.
      */
     private float speedPx(FaceFrame a, FaceFrame b) {
         float dt = (b.timestampNs - a.timestampNs) / 1e9f;
@@ -272,10 +399,20 @@ public final class SyncedBeautyRenderer {
             if (fa == null || fb == null || fa.length != fb.length) return Float.MAX_VALUE;
             worst = Math.max(worst, meanShift(fa, fb, null));
             if (fb.length >= FaceRegions.MIN_LANDMARKS * 2) {
-                worst = Math.max(worst, meanShift(fa, fb, FaceRegions.LIPS_OUTER));
+                for (int[] idx : KEY_POINTS) worst = Math.max(worst, maxShift(fa, fb, idx));
             }
         }
         return worst / dt;
+    }
+
+    private float maxShift(float[] a, float[] b, int[] idx) {
+        float max = 0f;
+        for (int i : idx) {
+            float dx = (b[2 * i] - a[2 * i]) * width;
+            float dy = (b[2 * i + 1] - a[2 * i + 1]) * height;
+            max = Math.max(max, dx * dx + dy * dy);
+        }
+        return (float) Math.sqrt(max);
     }
 
     private float meanShift(float[] a, float[] b, int[] idx) {
@@ -291,12 +428,16 @@ public final class SyncedBeautyRenderer {
         return sum / n;
     }
 
-    /** Keep the newest result at or before {@code oldestNeeded} and everything after it. */
+    /**
+     * Keep the two newest results at or before {@code oldestNeeded} (the second one gives the
+     * motion for extrapolation) and everything after them.
+     */
     private void pruneResults(long oldestNeeded) {
         int keepFrom = 0;
         for (int i = 0; i < results.size(); i++) {
             if (results.get(i).timestampNs <= oldestNeeded) keepFrom = i;
         }
+        keepFrom--;
         if (keepFrom > 0) results.subList(0, keepFrom).clear();
     }
 

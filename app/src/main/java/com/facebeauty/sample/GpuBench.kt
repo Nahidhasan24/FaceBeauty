@@ -15,6 +15,7 @@ import com.facebeauty.BeautyParams
 import com.facebeauty.BeautyRenderer
 import com.facebeauty.FaceFrame
 import com.facebeauty.FaceTracker
+import com.facebeauty.GpuPassTimer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
@@ -28,7 +29,8 @@ object GpuBench {
 
     private const val TAG = "FaceBeautyBench"
 
-    fun run(context: Context, image: String): String {
+    /** @param extra more looks by [TestLooks] name (e.g. makeup_party, acne, brows, sticker_cat) */
+    fun run(context: Context, image: String, extra: List<String> = emptyList()): String {
         val bmp = BitmapFactory.decodeFile(context.filesDir.resolve(image).path)
             ?: return "no image $image"
         val config = BeautyConfig.forDevice(context)
@@ -48,6 +50,8 @@ object GpuBench {
                 BeautyParams.none().apply { BeautyCatalog.find(BeautyCatalog.LIVE_DEFAULT_FILTER)!!.set(this, 0.4f) }
             },
         )
+
+        for (name in TestLooks.expand(extra)) looks[name] = { TestLooks.make(name)!! }
 
         val gl = Gl(bmp.width, bmp.height)
         val out = StringBuilder("${bmp.width}x${bmp.height} tier ${config.tier}\n")
@@ -80,10 +84,19 @@ object GpuBench {
                         GLES20.glFinish()
                         times[i] = SystemClock.elapsedRealtimeNanos() - t0
                     }
+                    // Per pass (GPU timer queries), on separate frames so the queries don't skew the above.
+                    val timer = GpuPassTimer()
+                    renderer.setPassTimer(timer)
+                    repeat(20) {
+                        renderer.render(tex[0], false, flipV, bmp.width, bmp.height, target)
+                        timer.collect()
+                    }
+                    renderer.setPassTimer(null)
+                    timer.release()
                     renderer.release()
                     times.sort()
-                    val line = String.format(Locale.US, "r%d %-24s p50 %5.2f ms  p90 %5.2f ms",
-                        round, name, times[n / 2] / 1e6, times[n * 9 / 10] / 1e6)
+                    val line = String.format(Locale.US, "r%d %-24s p50 %5.2f ms  p90 %5.2f ms  | %s",
+                        round, name, times[n / 2] / 1e6, times[n * 9 / 10] / 1e6, timer.summary())
                     Log.i(TAG, line)
                     out.append(line).append('\n')
                 }

@@ -7,9 +7,10 @@ import android.graphics.Paint;
 import android.graphics.Path;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 /**
- * Retouch regions in the canonical face UV layout, drawn on the tracked mesh like the makeup:
+ * Retouch regions in the canonical face UV layout, drawn on the tracked mesh like the makeup regions:
  * R = under-eye (dark circles), G = eye opening (lens clipping, eye-white brightening),
  * B = highlight zones (nose bridge, cheekbones, chin, forehead), A = nasolabial folds.
  */
@@ -24,10 +25,10 @@ final class RegionTexture {
     }
 
     static ByteBuffer create() {
-        Bitmap under = MakeupTexture.layer(SIZE);
-        Bitmap eyes = MakeupTexture.layer(SIZE);
-        Bitmap high = MakeupTexture.layer(SIZE);
-        Bitmap folds = MakeupTexture.layer(SIZE);
+        Bitmap under = layer(SIZE);
+        Bitmap eyes = layer(SIZE);
+        Bitmap high = layer(SIZE);
+        Bitmap folds = layer(SIZE);
         paintUnderEye(new Canvas(under), RIGHT_LOWER_LID);
         paintUnderEye(new Canvas(under), LEFT_LOWER_LID);
         paintEyeOpening(new Canvas(eyes), FaceRegions.RIGHT_EYE);
@@ -35,7 +36,35 @@ final class RegionTexture {
         paintHighlights(new Canvas(high));
         paintFold(new Canvas(folds), 98, 61, -1f);
         paintFold(new Canvas(folds), 327, 291, 1f);
-        return MakeupTexture.combine(SIZE, under, eyes, high, folds);
+        return combine(SIZE, under, eyes, high, folds);
+    }
+
+    /**
+     * Packs four ALPHA_8 layers into raw RGBA bytes (R, G, B, A = the four layers; recycles them).
+     * Raw bytes, not a Bitmap, so the 4th layer is plain data and never premultiplies the others.
+     */
+    static ByteBuffer combine(int size, Bitmap r, Bitmap g, Bitmap b, Bitmap a) {
+        int n = size * size;
+        int[] pr = new int[n], pg = new int[n], pb = new int[n], pa = new int[n];
+        r.getPixels(pr, 0, size, 0, 0, size, size);
+        g.getPixels(pg, 0, size, 0, 0, size, size);
+        b.getPixels(pb, 0, size, 0, 0, size, size);
+        a.getPixels(pa, 0, size, 0, 0, size, size);
+        r.recycle();
+        g.recycle();
+        b.recycle();
+        a.recycle();
+        ByteBuffer out = ByteBuffer.allocateDirect(n * 4).order(ByteOrder.nativeOrder());
+        for (int i = 0; i < n; i++) {
+            out.put((byte) (pr[i] >>> 24)).put((byte) (pg[i] >>> 24))
+                    .put((byte) (pb[i] >>> 24)).put((byte) (pa[i] >>> 24));
+        }
+        out.rewind();
+        return out;
+    }
+
+    static Bitmap layer(int size) {
+        return Bitmap.createBitmap(size, size, Bitmap.Config.ALPHA_8);
     }
 
     /** Crescent below the lower lid, strongest near the inner corner where circles are darkest. */

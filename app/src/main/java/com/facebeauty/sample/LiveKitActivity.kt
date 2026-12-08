@@ -23,6 +23,7 @@ import com.facebeauty.BeautyCatalog
 import com.facebeauty.BeautyConfig
 import com.facebeauty.BeautyPanelView
 import com.facebeauty.BeautyParams
+import com.facebeauty.StickerPanelView
 import com.facebeauty.livekit.BeautyCameraCapturer
 import com.facebeauty.livekit.BeautyVideoProcessor
 import io.livekit.android.LiveKit
@@ -48,6 +49,8 @@ class LiveKitActivity : ComponentActivity() {
     private lateinit var stats: TextView
     private var track: LocalVideoTrack? = null
     private var params = BeautyParams.natural()
+    /** Chosen AR sticker; added on top of whatever the beauty panel reports. */
+    private var sticker: String? = null
     private var front = true
     private val main = Handler(Looper.getMainLooper())
 
@@ -109,7 +112,10 @@ class LiveKitActivity : ComponentActivity() {
         // The library's selector drives the video processor directly.
         val panel = BeautyPanelView(this).apply {
             setParams(this@LiveKitActivity.params)
-            setListener { p -> beauty.setParams(p) }
+            setListener { p ->
+                params = p.copy().also { it.sticker = sticker }
+                beauty.setParams(params)
+            }
             setCompareListener { original -> beauty.isEnabled = !original }
         }
         val flip = Button(this).apply {
@@ -121,13 +127,37 @@ class LiveKitActivity : ComponentActivity() {
                 renderer.setMirror(front)
             }
         }
+        // AR stickers, opened from a button next to Flip (like a magic-wand button next to GO LIVE).
+        val stickerPanel = StickerPanelView(this).apply {
+            visibility = android.view.View.GONE
+            setListener { id ->
+                sticker = id
+                params = params.copy().also { it.sticker = id }
+                beauty.setParams(params)
+            }
+        }
+        val stickers = Button(this).apply {
+            text = "Stickers"
+            isAllCaps = false
+            setOnClickListener {
+                val show = stickerPanel.visibility != android.view.View.VISIBLE
+                stickerPanel.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
+                panel.visibility = if (show) android.view.View.GONE else android.view.View.VISIBLE
+            }
+        }
+        val buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(stickers, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = 16 })
+            addView(flip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        }
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(flip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+            addView(buttons, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
                 gravity = Gravity.END
                 marginEnd = 24
             })
             addView(panel, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(stickerPanel, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             setPadding(0, 0, 0, 32)
         }
         val root = FrameLayout(this).apply {

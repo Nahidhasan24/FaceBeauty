@@ -39,10 +39,21 @@ public final class BeautyConfig {
      */
     public int maxSyncDelayMs = 250;
     /**
-     * Video pipelines hold a frame for its own landmarks only while that matters: if the face is
-     * expected to have moved less than this many pixels since the newest landmarks were taken, the
-     * frame is drawn right away with them. Removes most of the preview delay while the face is
-     * fairly still. 0 = always wait (strict sync).
+     * Live preview ({@link BeautyGLView}): the longest the preview may run behind the camera so
+     * that effects are placed with real (interpolated) landmarks instead of predicted ones. The
+     * preview always shows every camera frame; the actual delay follows the measured landmark
+     * latency (0-1 frames on fast phones, 3-4 on a Helio G85). 0 = never wait: every frame is
+     * drawn at once with predicted landmarks (lowest latency, but lips and eyelids can be 10+ px
+     * off while talking or blinking).
+     */
+    public int maxPreviewDelayMs = 150;
+    /**
+     * Video pipelines ({@link SyncedBeautyRenderer#drain}) hold a frame for its own landmarks
+     * only while that matters: if the face (including any single lip or eyelid point) is expected
+     * to have moved less than this many pixels since the newest landmarks were taken, the frame
+     * is drawn right away with them. Removes most of the delay while the face is fairly still.
+     * 0 = always wait (strict sync). The live preview keeps a constant delay instead
+     * ({@link #maxPreviewDelayMs}).
      */
     public float stillFaceDriftPx = 3f;
     /**
@@ -51,6 +62,17 @@ public final class BeautyConfig {
      * in long sessions. 0 = no cap.
      */
     public int stillDetectionFps = 15;
+    /**
+     * Target duration, ms, of one landmark-model run, passed to the system as a performance hint
+     * (Android 12+, see {@link WorkHint}). Lets the CPU governor clock the model's threads up
+     * just enough to finish in time; without it, budget MediaTek phones cap the big cores near
+     * 1 GHz and the model runs at a third of its speed. 0 = no hint.
+     */
+    public int detectionHintMs = 40;
+    /**
+     * Same for the GL thread's work per frame (render and copies), ms. 0 = no hint.
+     */
+    public int renderHintMs = 20;
     /** Asset path of the MediaPipe face landmarker bundle. */
     public String modelAssetPath = "face_landmarker.task";
     /**

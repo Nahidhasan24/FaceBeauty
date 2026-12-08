@@ -1,235 +1,238 @@
 package com.facebeauty;
 
-import android.graphics.Bitmap;
-import android.graphics.BlurMaskFilter;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.PorterDuff;
-import android.graphics.PorterDuffXfermode;
-import android.graphics.RadialGradient;
-import android.graphics.Shader;
-
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * Paints the built-in makeup into the canonical face UV layout (see {@link FaceMesh}): R = blush,
- * G = eyeshadow, B = eyeliner, A = eyelashes. Because it lives in UV space, it is drawn onto the tracked face
- * mesh every frame and follows expressions and head turns like real makeup. Artists can replace it
- * with their own texture painted over MediaPipe's canonical UV template.
+ * Where each kind of eye and cheek makeup may act, in the canonical face UV layout (see
+ * {@link FaceMesh}): R = blush, G = eyeshadow (lid), B = eyeliner (lash line), A = lashes. Drawn on
+ * the tracked face mesh into the makeup map every frame, like the region masks.
+ *
+ * <p>These are deliberately soft, generous <em>regions</em>, not painted shapes. The composite
+ * shader decides per pixel from the frame itself what changes inside them: liner and lashes only
+ * darken (and grow a little) what is already dark along the real lash line, eyeshadow only tints
+ * lid skin, blush only tints skin. So a landmark that is a few pixels off or a frame late moves the
+ * region, not the makeup, and nothing looks stuck on. Computed analytically (no Bitmap): the same
+ * on every device and unit-testable.
  */
 final class MakeupTexture {
 
-    static final int SIZE = 1024;
+    /** Soft regions need no more; half-resolution maps sample it on every tier. */
+    static final int SIZE = 512;
 
-    private static final int[] RIGHT_LID = {33, 246, 161, 160, 159, 158, 157, 173, 133};
-    private static final int[] LEFT_LID = {263, 466, 388, 387, 386, 385, 384, 398, 362};
+    /** Upper lid, from the outer corner to the inner corner. */
+    static final int[] RIGHT_LID = {33, 246, 161, 160, 159, 158, 157, 173, 133};
+    static final int[] LEFT_LID = {263, 466, 388, 387, 386, 385, 384, 398, 362};
+
+    // Region tuning, in UV units (the face is about 1 wide, an eye about 0.14).
+    /** Liner band above the lash line: outer corner, inner corner. */
+    static final float LINER_UP_OUTER = 0.014f, LINER_UP_INNER = 0.007f;
+    /** Lash band above the lash line: outer corner, inner corner. */
+    static final float LASH_UP_OUTER = 0.024f, LASH_UP_INNER = 0.012f;
+    /** How far below the landmark lid line liner/lashes may still act (landmark slack). */
+    static final float BELOW = 0.004f;
+    /** The lash line continues this far past the outer corner (no painted wing). */
+    static final float OUTER_EXT = 0.012f;
+    /** Eyeshadow: full up to this fraction of the way to the brow, gone at the second. */
+    static final float SHADOW_FULL = 0.12f, SHADOW_END = 0.8f;
+    /** Eyeshadow fades over this distance below the landmark lid line. */
+    static final float SHADOW_BELOW = 0.012f;
 
     private MakeupTexture() {
     }
 
+    /** RGBA bytes for {@link GlUtil#createMipmappedTexture}. */
     static ByteBuffer create() {
-        Bitmap blush = layer(SIZE);
-        Bitmap shadow = layer(SIZE);
-        Bitmap liner = layer(SIZE);
-        Bitmap lashes = layer(SIZE);
-        paintBlush(new Canvas(blush), 50, 116, 234);
-        paintBlush(new Canvas(blush), 280, 345, 454);
-        paintShadow(new Canvas(shadow), RIGHT_LID, FaceRegions.RIGHT_BROW_LOWER, FaceRegions.RIGHT_EYE);
-        paintShadow(new Canvas(shadow), LEFT_LID, FaceRegions.LEFT_BROW_LOWER, FaceRegions.LEFT_EYE);
-        paintLiner(new Canvas(liner), RIGHT_LID);
-        paintLiner(new Canvas(liner), LEFT_LID);
-        paintLashes(new Canvas(lashes), RIGHT_LID);
-        paintLashes(new Canvas(lashes), LEFT_LID);
-        return combine(SIZE, blush, shadow, liner, lashes);
-    }
-
-    /**
-     * Packs four ALPHA_8 layers into raw RGBA bytes (R, G, B, A = the four layers; recycles them).
-     * Raw bytes, not a Bitmap, so the 4th layer is plain data and never premultiplies the others.
-     */
-    static ByteBuffer combine(int size, Bitmap r, Bitmap g, Bitmap b, Bitmap a) {
-        int n = size * size;
-        int[] pr = new int[n], pg = new int[n], pb = new int[n], pa = new int[n];
-        r.getPixels(pr, 0, size, 0, 0, size, size);
-        g.getPixels(pg, 0, size, 0, 0, size, size);
-        b.getPixels(pb, 0, size, 0, 0, size, size);
-        a.getPixels(pa, 0, size, 0, 0, size, size);
-        r.recycle();
-        g.recycle();
-        b.recycle();
-        a.recycle();
+        float[][] ch = channels(SIZE);
+        int n = SIZE * SIZE;
         ByteBuffer out = ByteBuffer.allocateDirect(n * 4).order(ByteOrder.nativeOrder());
         for (int i = 0; i < n; i++) {
-            out.put((byte) (pr[i] >>> 24)).put((byte) (pg[i] >>> 24))
-                    .put((byte) (pb[i] >>> 24)).put((byte) (pa[i] >>> 24));
+            for (int c = 0; c < 4; c++) out.put((byte) Math.round(clamp01(ch[c][i]) * 255f));
         }
         out.rewind();
         return out;
     }
 
-    static Bitmap layer(int size) {
-        return Bitmap.createBitmap(size, size, Bitmap.Config.ALPHA_8);
-    }
-
-    /** Tapered, outward-curling lash strokes, longer toward the outer corner. */
-    private static void paintLashes(Canvas c, int[] lid) {
-        int n = lid.length;
-        float eyeW = (float) Math.hypot(x(lid[0]) - x(lid[n - 1]), y(lid[0]) - y(lid[n - 1]));
-        float ox = (x(lid[0]) - x(lid[n - 1])) / eyeW, oy = (y(lid[0]) - y(lid[n - 1])) / eyeW;
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setColor(0xFF000000);
-        int strokes = 30;
-        for (int k = 0; k < strokes; k++) {
-            float s = (k + 0.5f) / strokes; // 0 = outer corner .. 1 = inner corner
-            float fi = s * (n - 1);
-            int i = Math.min(n - 2, (int) fi);
-            float f = fi - i;
-            float bx = x(lid[i]) + (x(lid[i + 1]) - x(lid[i])) * f;
-            float by = y(lid[i]) + (y(lid[i + 1]) - y(lid[i])) * f;
-            float tx = x(lid[i + 1]) - x(lid[i]), ty = y(lid[i + 1]) - y(lid[i]);
-            float tl = (float) Math.hypot(tx, ty);
-            float nx = ty / tl, ny = -tx / tl;
-            if (ny > 0f) {
-                nx = -nx;
-                ny = -ny;
+    /** The four regions, row-major, row 0 at UV v = 0 (the forehead side). */
+    static float[][] channels(int size) {
+        float[][] ch = new float[4][size * size];
+        Cheek[] cheeks = {new Cheek(50, 116, 234), new Cheek(280, 345, 454)};
+        Eye[] eyes = {new Eye(RIGHT_LID, FaceRegions.RIGHT_BROW_LOWER), new Eye(LEFT_LID, FaceRegions.LEFT_BROW_LOWER)};
+        for (int y = 0; y < size; y++) {
+            float v = (y + 0.5f) / size;
+            for (int x = 0; x < size; x++) {
+                float u = (x + 0.5f) / size;
+                int i = y * size + x;
+                for (Cheek c : cheeks) ch[0][i] = Math.max(ch[0][i], c.at(u, v));
+                for (Eye e : eyes) {
+                    if (!e.near(u, v)) continue;
+                    e.eval(u, v);
+                    ch[1][i] = Math.max(ch[1][i], e.shadow);
+                    ch[2][i] = Math.max(ch[2][i], e.liner);
+                    ch[3][i] = Math.max(ch[3][i], e.lashes);
+                }
             }
-            // Lean outward, more at the outer end; longer at the outer end.
-            float lean = 0.15f + 0.55f * (1f - s);
-            float dx = nx + ox * lean, dy = ny + oy * lean;
-            float dl = (float) Math.hypot(dx, dy);
-            dx /= dl;
-            dy /= dl;
-            float len = eyeW * (0.10f + 0.14f * (1f - s) * (1f - s) + 0.04f * (float) Math.sin(k * 2.3));
-            float half = eyeW * 0.011f;
-            float tipX = bx + dx * len + ox * len * 0.15f;
-            float tipY = by + dy * len;
-            Path path = new Path();
-            path.moveTo(bx + tx / tl * half, by + ty / tl * half);
-            path.quadTo(bx + dx * len * 0.6f, by + dy * len * 0.55f, tipX, tipY);
-            path.quadTo(bx + dx * len * 0.55f - tx / tl * half, by + dy * len * 0.5f - ty / tl * half,
-                    bx - tx / tl * half, by - ty / tl * half);
-            path.close();
-            c.drawPath(path, p);
+        }
+        return ch;
+    }
+
+    /** R, G, B, A at one UV point; for tests. */
+    static float[] at(float u, float v) {
+        float[] out = new float[4];
+        for (Cheek c : new Cheek[]{new Cheek(50, 116, 234), new Cheek(280, 345, 454)}) out[0] = Math.max(out[0], c.at(u, v));
+        for (Eye e : new Eye[]{new Eye(RIGHT_LID, FaceRegions.RIGHT_BROW_LOWER), new Eye(LEFT_LID, FaceRegions.LEFT_BROW_LOWER)}) {
+            if (!e.near(u, v)) continue;
+            e.eval(u, v);
+            out[1] = Math.max(out[1], e.shadow);
+            out[2] = Math.max(out[2], e.liner);
+            out[3] = Math.max(out[3], e.lashes);
+        }
+        return out;
+    }
+
+    /** Soft ellipse on the apple of the cheek, swept up toward the temple (the old blush shape). */
+    private static final class Cheek {
+        final float cx, cy, rx, ry, cos, sin;
+
+        Cheek(int apple, int cheekbone, int side) {
+            float ax = ux(apple), ay = uy(apple);
+            cx = ax + (ux(cheekbone) - ax) * 0.35f;
+            cy = ay + (uy(cheekbone) - ay) * 0.35f;
+            float dx = ux(side) - ax, dy = uy(side) - ay - 0.04f;
+            rx = 0.40f * (float) Math.hypot(dx, dy);
+            ry = rx * 0.62f;
+            float a = (float) Math.atan2(dy, dx);
+            cos = (float) Math.cos(a);
+            sin = (float) Math.sin(a);
+        }
+
+        float at(float u, float v) {
+            float du = u - cx, dv = v - cy;
+            float a = (du * cos + dv * sin) / rx, b = (-du * sin + dv * cos) / ry;
+            float d = (float) Math.sqrt(a * a + b * b);
+            if (d >= 1f) return 0f;
+            return d < 0.45f ? 1f - (1f - 0.627f) * d / 0.45f : 0.627f * (1f - (d - 0.45f) / 0.55f);
         }
     }
 
-    /** Soft ellipse on the apple of the cheek, swept up toward the temple. */
-    private static void paintBlush(Canvas c, int apple, int cheekbone, int side) {
-        float ax = x(apple), ay = y(apple);
-        float cx = ax + (x(cheekbone) - ax) * 0.35f;
-        float cy = ay + (y(cheekbone) - ay) * 0.35f;
-        float dx = x(side) - ax, dy = y(side) - ay - 0.04f * SIZE;
-        float rx = 0.40f * (float) Math.hypot(dx, dy);
-        float ry = rx * 0.62f;
-        float angle = (float) Math.toDegrees(Math.atan2(dy, dx));
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setShader(new RadialGradient(0f, 0f, rx, new int[]{0xFF000000, 0xA0000000, 0x00000000},
-                new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
-        c.save();
-        c.translate(cx, cy);
-        c.rotate(angle);
-        c.scale(1f, ry / rx);
-        c.drawCircle(0f, 0f, rx, p);
-        c.restore();
-    }
+    /** One eye: the upper lid line (extended past the outer corner) and the brow's lower edge. */
+    private static final class Eye {
+        final float[] lid; // x, y pairs: extension tip, outer corner .. inner corner
+        final float[] brow;
+        final float minU, maxU, minV, maxV;
+        float shadow, liner, lashes;
 
-    /** Gradient from the lash line (strong) to just below the brow (faint). */
-    private static void paintShadow(Canvas c, int[] lid, int[] browLower, int[] eyeOpening) {
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setMaskFilter(new BlurMaskFilter(SIZE * 0.012f, BlurMaskFilter.Blur.NORMAL));
-        p.setColor(0x60000000);
-        c.drawPath(lidBand(lid, browLower, 0.85f), p);
-        p.setColor(0xB0000000);
-        c.drawPath(lidBand(lid, browLower, 0.5f), p);
-        p.setColor(0xFF000000);
-        c.drawPath(lidBand(lid, browLower, 0.25f), p);
-
-        // Keep the eyeball itself clean: the lash line stays crisp after the blur.
-        Paint clear = new Paint(Paint.ANTI_ALIAS_FLAG);
-        clear.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
-        c.drawPath(polygon(eyeOpening), clear);
-    }
-
-    /** Lash-line liner, thicker toward the outer corner, ending in a lifted wing. */
-    private static void paintLiner(Canvas c, int[] lid) {
-        int n = lid.length;
-        float eyeW = (float) Math.hypot(x(lid[0]) - x(lid[n - 1]), y(lid[0]) - y(lid[n - 1]));
-        float[] ux = new float[n], uy = new float[n], lx = new float[n], ly = new float[n];
-        for (int i = 0; i < n; i++) {
-            int a = lid[Math.max(0, i - 1)], b = lid[Math.min(n - 1, i + 1)];
-            float tx = x(b) - x(a), ty = y(b) - y(a);
-            float len = (float) Math.hypot(tx, ty);
-            float nx = ty / len, ny = -tx / len;
-            if (ny > 0f) {
-                nx = -nx;
-                ny = -ny;
+        Eye(int[] lidIdx, int[] browLower) {
+            int n = lidIdx.length;
+            lid = new float[(n + 1) * 2];
+            for (int i = 0; i < n; i++) {
+                lid[2 * i + 2] = ux(lidIdx[i]);
+                lid[2 * i + 3] = uy(lidIdx[i]);
             }
-            float s = i / (n - 1f); // 0 = outer corner, 1 = inner corner
-            float thick = eyeW * (0.075f - 0.06f * s);
-            ux[i] = x(lid[i]) + nx * thick;
-            uy[i] = y(lid[i]) + ny * thick;
-            lx[i] = x(lid[i]) - nx * thick * 0.25f;
-            ly[i] = y(lid[i]) - ny * thick * 0.25f;
+            // Continue the last outer segment, lifted slightly, like the natural lash line does.
+            float dx = lid[2] - lid[4], dy = lid[3] - lid[5];
+            float l = (float) Math.hypot(dx, dy);
+            dx /= l;
+            dy /= l;
+            lid[0] = lid[2] + (dx * 0.9f) * OUTER_EXT;
+            lid[1] = lid[3] + (dy * 0.9f - 0.45f) * OUTER_EXT;
+            brow = new float[browLower.length * 2];
+            for (int i = 0; i < browLower.length; i++) {
+                brow[2 * i] = ux(browLower[i]);
+                brow[2 * i + 1] = uy(browLower[i]);
+            }
+            float a = 1f, b = 0f, c = 1f, d = 0f;
+            for (float[] pts : new float[][]{lid, brow}) {
+                for (int i = 0; i < pts.length; i += 2) {
+                    a = Math.min(a, pts[i]);
+                    b = Math.max(b, pts[i]);
+                    c = Math.min(c, pts[i + 1]);
+                    d = Math.max(d, pts[i + 1]);
+                }
+            }
+            minU = a - 0.03f;
+            maxU = b + 0.03f;
+            minV = c - 0.03f;
+            maxV = d + 0.03f;
         }
-        Path path = new Path();
-        path.moveTo(ux[0], uy[0]);
-        for (int i = 1; i < n; i++) path.lineTo(ux[i], uy[i]);
-        for (int i = n - 1; i >= 0; i--) path.lineTo(lx[i], ly[i]);
-        path.close();
 
-        // Wing: from the outer corner, outward and up.
-        float ox = x(lid[0]) - x(lid[n - 1]), oy = y(lid[0]) - y(lid[n - 1]);
-        float olen = (float) Math.hypot(ox, oy);
-        ox /= olen;
-        oy /= olen;
-        float wx = ox, wy = oy - 0.5f; // y grows downward, so "up" is negative
-        float wlen = (float) Math.hypot(wx, wy);
-        float tipX = x(lid[0]) + wx / wlen * eyeW * 0.32f;
-        float tipY = y(lid[0]) + wy / wlen * eyeW * 0.32f;
-        path.moveTo(ux[1], uy[1]);
-        path.lineTo(tipX, tipY);
-        path.lineTo(lx[0], ly[0]);
-        path.close();
-
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setColor(0xFF000000);
-        p.setMaskFilter(new BlurMaskFilter(SIZE * 0.0015f, BlurMaskFilter.Blur.NORMAL));
-        c.drawPath(path, p);
-    }
-
-    /** Region between the lid line and a fraction of the way up to the brow. */
-    private static Path lidBand(int[] lid, int[] brow, float reach) {
-        Path path = new Path();
-        int n = lid.length;
-        path.moveTo(x(lid[0]), y(lid[0]));
-        for (int i = 1; i < n; i++) path.lineTo(x(lid[i]), y(lid[i]));
-        for (int i = n - 1; i >= 0; i--) {
-            float s = i / (n - 1f) * (brow.length - 1);
-            int k = Math.min(brow.length - 2, (int) s);
-            float f = s - k;
-            float bx = x(brow[k]) + (x(brow[k + 1]) - x(brow[k])) * f;
-            float by = y(brow[k]) + (y(brow[k + 1]) - y(brow[k])) * f;
-            path.lineTo(x(lid[i]) + (bx - x(lid[i])) * reach, y(lid[i]) + (by - y(lid[i])) * reach);
+        boolean near(float u, float v) {
+            return u >= minU && u <= maxU && v >= minV && v <= maxV;
         }
-        path.close();
-        return path;
+
+        /**
+         * Signed distance to the lid line (positive above it, toward the brow), the position
+         * along it (0 = extension tip .. 1 = inner corner) and the distance to the brow.
+         */
+        void eval(float u, float v) {
+            shadow = liner = lashes = 0f;
+            float best = Float.MAX_VALUE, sign = 1f, along = 0f;
+            int segs = lid.length / 2 - 1;
+            for (int i = 0; i < segs; i++) {
+                float ax = lid[2 * i], ay = lid[2 * i + 1], bx = lid[2 * i + 2], by = lid[2 * i + 3];
+                float abx = bx - ax, aby = by - ay;
+                float l2 = abx * abx + aby * aby;
+                float t = clamp01(((u - ax) * abx + (v - ay) * aby) / l2);
+                float px = ax + abx * t - u, py = ay + aby * t - v;
+                float d = (float) Math.hypot(px, py);
+                if (d < best) {
+                    best = d;
+                    // v grows downward: "above" (toward the brow) is the side where v is smaller.
+                    float cross = abx * (v - ay) - aby * (u - ax);
+                    sign = (abx >= 0f ? -cross : cross) >= 0f ? 1f : -1f;
+                    along = (i + t) / segs;
+                }
+            }
+            float dl = best * sign;
+            // 0 at the extension tip, rising to full at the real outer corner; soft at the inner one.
+            float s = along;
+            float ends = smoothstep(0f, 1f / segs, s) * (1f - smoothstep(0.88f, 1f, s));
+            float outer = 1f - clamp01((s - 1f / segs) / (1f - 1f / segs)); // 1 outer corner .. 0 inner
+            float below = 1f - smoothstep(0f, BELOW, -dl);
+            // The lid tint fades out softly below the landmark lid line (the eye itself is never
+            // skin, so the shader leaves it alone; a hard edge here would show if landmarks slip).
+            float shadowBelow = 1f - smoothstep(0f, SHADOW_BELOW, -dl);
+            if (dl < 0f && shadowBelow <= 0f) return;
+            float linerUp = LINER_UP_INNER + (LINER_UP_OUTER - LINER_UP_INNER) * outer;
+            float lashUp = LASH_UP_INNER + (LASH_UP_OUTER - LASH_UP_INNER) * outer;
+            float up = Math.max(dl, 0f);
+            liner = ends * below * (1f - smoothstep(0f, linerUp, up)) * (0.6f + 0.4f * outer);
+            lashes = ends * below * (1f - smoothstep(lashUp * 0.3f, lashUp, up)) * (0.7f + 0.3f * outer);
+            float db = Float.MAX_VALUE;
+            for (int i = 0; i + 3 < brow.length; i += 2) {
+                db = Math.min(db, segDist(u, v, brow[i], brow[i + 1], brow[i + 2], brow[i + 3]));
+            }
+            float t = up / Math.max(up + db, 1e-6f); // 0 at the lash line .. 1 at the brow
+            // Along the eye (0 outer corner .. 1 inner corner): the lid colour fades out just past
+            // both corners, whatever the lid line's shape does there.
+            float ex = lid[lid.length - 2] - lid[2], ey = lid[lid.length - 1] - lid[3];
+            float e = ((u - lid[2]) * ex + (v - lid[3]) * ey) / (ex * ex + ey * ey);
+            float spanEnds = smoothstep(-0.15f, 0.05f, e) * (1f - smoothstep(0.92f, 1.1f, e));
+            shadow = (dl >= 0f ? 1f - smoothstep(SHADOW_FULL, SHADOW_END, t) : shadowBelow) * spanEnds;
+        }
     }
 
-    private static Path polygon(int[] idx) {
-        Path path = new Path();
-        path.moveTo(x(idx[0]), y(idx[0]));
-        for (int i = 1; i < idx.length; i++) path.lineTo(x(idx[i]), y(idx[i]));
-        path.close();
-        return path;
+    private static float segDist(float px, float py, float ax, float ay, float bx, float by) {
+        float abx = bx - ax, aby = by - ay;
+        float l2 = abx * abx + aby * aby;
+        float t = l2 > 0f ? clamp01(((px - ax) * abx + (py - ay) * aby) / l2) : 0f;
+        return (float) Math.hypot(px - ax - abx * t, py - ay - aby * t);
     }
 
-    static float x(int landmark) {
-        return FaceMesh.UV[2 * landmark] * SIZE;
+    private static float smoothstep(float a, float b, float x) {
+        float t = clamp01((x - a) / (b - a));
+        return t * t * (3f - 2f * t);
     }
 
-    static float y(int landmark) {
-        return FaceMesh.UV[2 * landmark + 1] * SIZE;
+    private static float clamp01(float v) {
+        return Math.max(0f, Math.min(1f, v));
+    }
+
+    private static float ux(int landmark) {
+        return FaceMesh.UV[2 * landmark];
+    }
+
+    private static float uy(int landmark) {
+        return FaceMesh.UV[2 * landmark + 1];
     }
 }

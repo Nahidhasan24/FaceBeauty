@@ -84,6 +84,10 @@ public final class BeautyRenderer {
     private int regionTex;
     private final Fbo regions = new Fbo();
     private boolean regionsDrawn;
+    /** Brow powder mask (R), drawn on the mesh only while brows are on. */
+    private final Fbo browMap = new Fbo();
+    private int browTex;
+    private boolean browsDrawn;
     private final float[] iris = new float[MAX_FACES * 2 * 4];
     private int irisCount;
     private int meshIbo;
@@ -130,6 +134,8 @@ public final class BeautyRenderer {
     /** {key, Bitmap} handed from the baker thread to the GL thread. */
     private final AtomicReference<Object[]> lutBaked = new AtomicReference<>();
 
+    private GpuPassTimer passTimer;
+
     // Face state.
     private float[][] faces = new float[0][];
     private float[][] predicted = new float[0][];
@@ -143,6 +149,22 @@ public final class BeautyRenderer {
     private int opCount;
     private final float[] bodyA = new float[MAX_FACES * 4];
     private final float[] bodyB = new float[MAX_FACES * 4];
+    /** Per face: the bindi zone the blemish removal never touches (segment ends, px). */
+    private final float[] bindi = new float[MAX_FACES * 4];
+    /**
+     * Per face, for pixel-guided makeup: up axis (unit, px, v up), then the upright uv of the
+     * skin below the lower lip (a third skin reference for the lips, see {@link #mkSkin}).
+     */
+    private final float[] mkFace = new float[MAX_FACES * 4];
+    /**
+     * Per face, upright uv of two points each (their local means are the colour references the
+     * lip classifier compares every pixel with): the middles of the upper and lower lip, and the
+     * skin just beside the mouth corners.
+     */
+    private final float[] mkLip = new float[MAX_FACES * 4];
+    private final float[] mkSkin = new float[MAX_FACES * 4];
+    /** Per face: upright uv of the forehead skin above each brow (brightness reference for brows). */
+    private final float[] mkBrow = new float[MAX_FACES * 4];
     private int bodyCount;
 
     // Mask geometry: x, y, value per vertex, drawn as a list of commands.
@@ -155,8 +177,22 @@ public final class BeautyRenderer {
     private int cmdTotal;
     private FloatBuffer maskBuffer;
     private final float[] pts = new float[80];
+    private final float[] scratchIn = new float[80];
+    private final float[] scratchOut = new float[80];
+    /** Lip prior margin: each side of the landmark contour, as a fraction of the mouth width. */
+    static final float LIP_FEATHER = 0.10f;
+    /** Skin reference beside each mouth corner, this fraction of the mouth width outward. */
+    static final float SKIN_REF_OUT = 0.22f;
 
     private final float[] identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+
+    // AR stickers (see drawOutput).
+    private final StickerRenderer stickers = new StickerRenderer();
+    private final Target tile = new Target();
+    private int[] tileRects = new int[4 * 9];
+    /** Viewport origin of the composite pass (non-zero only for grid tiles). */
+    private int vpX;
+    private int vpY;
 
     /**
      * @param tracker live landmark source, or null when faces are supplied via {@link #setFaces}.
@@ -166,6 +202,11 @@ public final class BeautyRenderer {
         this.tracker = tracker;
         // Live preview: never stall a frame on baking a colour look. Stills bake inline.
         this.asyncLut = tracker != null;
+    }
+
+    /** Diagnostics: per-pass GPU timing (GLES3 contexts), or null. GL thread. */
+    public void setPassTimer(GpuPassTimer timer) {
+        passTimer = timer;
     }
 
     /** Thread-safe; the params are copied. */
@@ -241,6 +282,11 @@ public final class BeautyRenderer {
         return false;
     }
 
+    /** True while an async detection readback waits for the GPU ({@link #pollReadback}). */
+    boolean isReadbackPending() {
+        return readPending;
+    }
+
     /** Creates GL objects. Call once the context is current (again after a context loss). */
     public void init() {
         glReady = false;
@@ -256,13 +302,15 @@ public final class BeautyRenderer {
         tmp.framebuffer = mean.framebuffer = dev.framebuffer = mask.framebuffer = detect.framebuffer = 0;
         makeup.framebuffer = 0;
         regions.framebuffer = 0;
-        makeupTex = regionTex = meshIbo = lutTex = 0;
+        browMap.framebuffer = 0;
+        makeupTex = regionTex = browTex = meshIbo = lutTex = 0;
         lutKey = null;
         lutParams = null;
         lutRequested = null;
         lutShown = false;
         gridVbo = gridIbo = 0;
         gridInW = gridInH = 0;
+        stickers.reset();
         pbo = 0;
         readFence = 0;
         readPending = false;
@@ -296,15 +344,24 @@ public final class BeautyRenderer {
         }
         updateFaces(now);
         buildFaceGeometry(p, inW, inH);
+        GpuPassTimer timer = passTimer;
+        if (timer != null) timer.mark("mask");
         drawMask();
+        if (timer != null) timer.mark("makeup");
         makeupDrawn = drawMakeup(p, inW, inH);
+        if (timer != null) timer.mark("brows");
+        browsDrawn = drawBrows(p, inW, inH);
+        if (timer != null) timer.mark("regions");
         regionsDrawn = drawRegions(p, inW, inH);
         updateLut(p);
 
         float spread = maxFaceWidthPx > 0f
                 ? clamp(0.03f * maxFaceWidthPx / config.processDownscale / 3.23f, 0.7f, 4f) : 1f;
+        if (timer != null) timer.mark("stats");
         drawStatistics(texture, target, v, texMatrix, spread, p.smoothing > 0f);
-        drawComposite(texture, target, v, texMatrix, inW, inH, p, out);
+        if (timer != null) timer.mark("output");
+        drawOutput(texture, target, v, texMatrix, inW, inH, p, out, now);
+        if (timer != null) timer.end();
 
         GLES20.glBindTexture(target, 0);
         lastFrameNs = now;
@@ -534,7 +591,15 @@ public final class BeautyRenderer {
             bodyB[b] = 1f / (0.9f * faceW);
             bodyB[b + 1] = 1f / (1.05f * faceH);
             bodyB[b + 2] = presence;
-            bodyB[b + 3] = 0f;
+            // Bindi zone (kept by blemish removal): between the brows up the forehead centre.
+            bodyB[b + 3] = 0.045f * faceW;
+            bindi[b] = px(lm, FaceRegions.BINDI_LOW, w);
+            bindi[b + 1] = py(lm, FaceRegions.BINDI_LOW, h);
+            bindi[b + 2] = px(lm, FaceRegions.BINDI_HIGH, w);
+            bindi[b + 3] = py(lm, FaceRegions.BINDI_HIGH, h);
+            mkFace[b] = upX;
+            mkFace[b + 1] = upY;
+            makeupReferences(lm, b, mkLip, mkSkin, mkFace, mkBrow);
             bodyCount++;
 
             if (eye > 0f) {
@@ -568,8 +633,39 @@ public final class BeautyRenderer {
             addReshapeOps(p, lm, faceW, faceH, chinX, chinY, upX, upY, axX, axY, w, h);
             addIris(lm, w, h);
 
-            buildMasks(lm, upX, upY);
+            buildMasks(lm, upX, upY, w, h);
         }
+    }
+
+    /**
+     * Colour reference points for pixel-guided makeup, all in upright uv (pure; unit-tested):
+     * {@code lip} = middles of the upper and lower lip, {@code skin} = beside each mouth corner
+     * ({@link #SKIN_REF_OUT} of the mouth width outward), {@code chin[b + 2..3]} = below the lower
+     * lip (as far below its edge as the lower lip is thick), {@code brow} = the forehead above the
+     * middle of each brow (1.2 brow heights above its top edge). Writes 4 floats at {@code b}.
+     */
+    static void makeupReferences(float[] lm, int b, float[] lip, float[] skin, float[] chin, float[] brow) {
+        lip[b] = (lm[2 * FaceRegions.LIP_TOP] + lm[2 * FaceRegions.UPPER_LIP]) * 0.5f;
+        lip[b + 1] = 1f - (lm[2 * FaceRegions.LIP_TOP + 1] + lm[2 * FaceRegions.UPPER_LIP + 1]) * 0.5f;
+        lip[b + 2] = (lm[2 * FaceRegions.LIP_BOTTOM] + lm[2 * FaceRegions.LOWER_LIP]) * 0.5f;
+        lip[b + 3] = 1f - (lm[2 * FaceRegions.LIP_BOTTOM + 1] + lm[2 * FaceRegions.LOWER_LIP + 1]) * 0.5f;
+        int r = FaceRegions.MOUTH_RIGHT, l = FaceRegions.MOUTH_LEFT;
+        float dx = lm[2 * l] - lm[2 * r], dy = lm[2 * l + 1] - lm[2 * r + 1];
+        skin[b] = lm[2 * r] - dx * SKIN_REF_OUT;
+        skin[b + 1] = 1f - (lm[2 * r + 1] - dy * SKIN_REF_OUT);
+        skin[b + 2] = lm[2 * l] + dx * SKIN_REF_OUT;
+        skin[b + 3] = 1f - (lm[2 * l + 1] + dy * SKIN_REF_OUT);
+        int lo = FaceRegions.LIP_BOTTOM, in = FaceRegions.LOWER_LIP;
+        chin[b + 2] = 2f * lm[2 * lo] - lm[2 * in];
+        chin[b + 3] = 1f - (2f * lm[2 * lo + 1] - lm[2 * in + 1]);
+        foreheadAbove(lm, FaceRegions.RIGHT_BROW_UPPER, FaceRegions.RIGHT_BROW_LOWER, brow, b);
+        foreheadAbove(lm, FaceRegions.LEFT_BROW_UPPER, FaceRegions.LEFT_BROW_LOWER, brow, b + 2);
+    }
+
+    private static void foreheadAbove(float[] lm, int[] upper, int[] lower, float[] out, int at) {
+        int u = upper[upper.length / 2], l = lower[lower.length / 2];
+        out[at] = lm[2 * u] + (lm[2 * u] - lm[2 * l]) * 1.2f;
+        out[at + 1] = 1f - (lm[2 * u + 1] + (lm[2 * u + 1] - lm[2 * l + 1]) * 1.2f);
     }
 
     /** Small face, cheekbones, chin length, forehead, nose length, mouth size, eye distance. */
@@ -621,6 +717,34 @@ public final class BeautyRenderer {
             float lcx = centroidX(lm, FaceRegions.LEFT_EYE, w), lcy = centroidY(lm, FaceRegions.LEFT_EYE, h);
             addMoveOp(rcx, rcy, -axX * d, -axY * d, eyeW * 1.1f);
             addMoveOp(lcx, lcy, axX * d, axY * d, eyeW * 1.1f);
+        }
+        float lift = clamp(p.browLift, -1f, 1f) * pr;
+        if (lift != 0f) {
+            addBrowLiftOps(lm, FaceRegions.RIGHT_BROW_UPPER, FaceRegions.RIGHT_BROW_LOWER, lift, upX, upY, w, h);
+            addBrowLiftOps(lm, FaceRegions.LEFT_BROW_UPPER, FaceRegions.LEFT_BROW_LOWER, lift, upX, upY, w, h);
+        }
+    }
+
+    /**
+     * Raises (lift > 0) or lowers one brow along the face's up axis: two bumps along the brow so
+     * the whole brow moves evenly. Their centres sit a little above the brow and their radius is
+     * under half the brow width, so the eye below barely moves (under 1 %); only the skin between
+     * brow and lid stretches. The move is at most a quarter of the radius, so two overlapping
+     * bumps still cannot fold the mesh.
+     */
+    private void addBrowLiftOps(float[] lm, int[] upper, int[] lower, float lift, float upX, float upY, int w, int h) {
+        int n = upper.length;
+        float browW = (float) Math.hypot(
+                (px(lm, upper[0], w) + px(lm, lower[0], w)) - (px(lm, upper[n - 1], w) + px(lm, lower[n - 1], w)),
+                (py(lm, upper[0], h) + py(lm, lower[0], h)) - (py(lm, upper[n - 1], h) + py(lm, lower[n - 1], h))) * 0.5f;
+        if (browW < 4f) return;
+        float r = 0.45f * browW;
+        float d = clamp(lift * 0.11f * browW, -0.25f * r, 0.25f * r);
+        for (int k = 0; k < 2; k++) {
+            int i = k == 0 ? 1 : n - 2; // a quarter in from each end
+            float cx = (px(lm, upper[i], w) + px(lm, lower[i], w)) * 0.5f + upX * 0.1f * browW;
+            float cy = (py(lm, upper[i], h) + py(lm, lower[i], h)) * 0.5f + upY * 0.1f * browW;
+            addMoveOp(cx, cy, upX * d, upY * d, r);
         }
     }
 
@@ -714,7 +838,7 @@ public final class BeautyRenderer {
     }
 
     /** Builds the feathered region polygons for one face (mask space = upright uv). */
-    private void buildMasks(float[] lm, float upX, float upY) {
+    private void buildMasks(float[] lm, float upX, float upY, int w, int h) {
         float pr = presence;
 
         // Skin: the face oval, with the forehead pushed up toward the hairline (the mesh stops
@@ -752,9 +876,13 @@ public final class BeautyRenderer {
         emitStrip(lm, FaceRegions.LEFT_BROW_UPPER, FaceRegions.LEFT_BROW_LOWER);
         endCmd();
 
-        // Lips = outer contour minus the open mouth.
+        // Lips (G) = where lip colour may go: a soft prior, 0.5 on the landmark contour and fading
+        // over LIP_FEATHER of the mouth width each way, minus the open mouth. The composite pass
+        // decides from the pixels themselves which of it is lip, so the colour follows the real
+        // lip edge even when the landmarks are a few pixels off or a frame late.
+        float mouthW = dist(lm, FaceRegions.MOUTH_RIGHT, FaceRegions.MOUTH_LEFT, w, h);
         beginCmd(MODE_ADD, 0f, pr, 0f, 0f);
-        emitPolygon(pts, gather(lm, FaceRegions.LIPS_OUTER, pts), 1.0f, 0.1f);
+        emitPolygonPx(pts, gather(lm, FaceRegions.LIPS_OUTER, pts), 0f, LIP_FEATHER * mouthW, w, h);
         endCmd();
         beginCmd(MODE_CUT, 0f, 1f, 0f, 0f);
         emitPolygon(pts, gather(lm, FaceRegions.LIPS_INNER, pts), 1.0f, 0.12f);
@@ -826,6 +954,47 @@ public final class BeautyRenderer {
             vert(bix, biy, 1f);
             vert(aox, aoy, 0f);
             vert(box, boy, 0f);
+        }
+    }
+
+    /**
+     * Like {@link #emitPolygon}, with the grow and the feather in pixels instead of a fraction of
+     * the radius, so a thin shape (closed lips) gets the same soft margin as a round one. Value 1
+     * up to {@code grow - feather} from the contour, 0.5 at {@code grow}, 0 at {@code grow +
+     * feather} (radially from the centroid; the inner ring never goes past 40 % of the radius).
+     */
+    private void emitPolygonPx(float[] p, int n, float grow, float feather, int w, int h) {
+        if (n < 3) return;
+        float cx = 0f, cy = 0f;
+        for (int i = 0; i < n; i++) {
+            cx += p[2 * i];
+            cy += p[2 * i + 1];
+        }
+        cx /= n;
+        cy /= n;
+        ensureMaskCapacity(n * 9 * 3);
+        float[] in = scratchIn, out = scratchOut;
+        for (int i = 0; i < n; i++) {
+            float dx = (p[2 * i] - cx) * w, dy = (p[2 * i + 1] - cy) * h;
+            float r = (float) Math.hypot(dx, dy);
+            float si = r > 1e-3f ? Math.max(0.4f, (r + grow - feather) / r) : 0f;
+            float so = r > 1e-3f ? (r + grow + feather) / r : 0f;
+            in[2 * i] = cx + (p[2 * i] - cx) * si;
+            in[2 * i + 1] = cy + (p[2 * i + 1] - cy) * si;
+            out[2 * i] = cx + (p[2 * i] - cx) * so;
+            out[2 * i + 1] = cy + (p[2 * i + 1] - cy) * so;
+        }
+        for (int i = 0; i < n; i++) {
+            int j = (i + 1) % n;
+            vert(cx, cy, 1f);
+            vert(in[2 * i], in[2 * i + 1], 1f);
+            vert(in[2 * j], in[2 * j + 1], 1f);
+            vert(in[2 * i], in[2 * i + 1], 1f);
+            vert(out[2 * i], out[2 * i + 1], 0f);
+            vert(in[2 * j], in[2 * j + 1], 1f);
+            vert(in[2 * j], in[2 * j + 1], 1f);
+            vert(out[2 * i], out[2 * i + 1], 0f);
+            vert(out[2 * j], out[2 * j + 1], 0f);
         }
     }
 
@@ -1022,10 +1191,49 @@ public final class BeautyRenderer {
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
     }
 
+    /**
+     * The composite pass, then the {@link BeautyParams#sticker sticker} on top in the same target;
+     * a grid sticker instead repeats the composite once per tile (each tile pays only for its own
+     * pixels, so a 3x3 grid costs about the same as one full frame).
+     */
+    private void drawOutput(int texture, int target, int v, float[] m, int inW, int inH,
+                            BeautyParams p, Target out, long now) {
+        Stickers.Sticker st = Stickers.find(p.sticker);
+        StickerSpec spec = st != null ? st.spec() : null;
+        boolean low = config.tier == BeautyConfig.Tier.LOW;
+        boolean art = stickers.prepare(st, low, asyncLut);
+        if (spec == null || !spec.isGrid()) {
+            drawComposite(texture, target, v, m, inW, inH, p, out);
+            if (art) {
+                // Stills (no live source) pre-run the particles so the one frame shows them.
+                stickers.draw(spec, faces, presence, opA, opB, opCount, inW, inH, out, 0, 0, now, low, !asyncLut);
+            }
+            return;
+        }
+        if (tileRects.length < 4 * spec.gridCols * spec.gridRows) tileRects = new int[4 * spec.gridCols * spec.gridRows];
+        int n = StickerMath.gridRects(spec.gridCols, spec.gridRows, out.width, out.height, out.rotation, tileRects);
+        tile.framebuffer = out.framebuffer;
+        tile.flipY = out.flipY;
+        tile.scaleType = out.scaleType;
+        tile.rotation = out.rotation;
+        GLES20.glEnable(GLES20.GL_SCISSOR_TEST);
+        for (int i = 0; i < n; i++) {
+            vpX = tileRects[4 * i];
+            vpY = tileRects[4 * i + 1];
+            tile.width = tileRects[4 * i + 2];
+            tile.height = tileRects[4 * i + 3];
+            tile.mirror = out.mirror ^ (spec.gridMirror && i % 2 == 1);
+            GLES20.glScissor(vpX, vpY, tile.width, tile.height);
+            drawComposite(texture, target, v, m, inW, inH, p, tile);
+        }
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
+        vpX = vpY = 0;
+    }
+
     private void drawComposite(int texture, int target, int v, float[] m, int inW, int inH,
                                BeautyParams p, Target out) {
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, out.framebuffer);
-        GLES20.glViewport(0, 0, out.width, out.height);
+        GLES20.glViewport(vpX, vpY, out.width, out.height);
         if (out.scaleType == ScaleType.FIT) {
             GLES20.glClearColor(0f, 0f, 0f, 1f);
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
@@ -1078,6 +1286,15 @@ public final class BeautyRenderer {
         prog.set1i("uBodyCount", bodyCount);
         prog.set4fv("uBodyA[0]", bodyA, bodyCount);
         prog.set4fv("uBodyB[0]", bodyB, bodyCount);
+        prog.set4fv("uBindi[0]", bindi, bodyCount);
+        prog.set4fv("uMkFace[0]", mkFace, bodyCount);
+        prog.set4fv("uMkLip[0]", mkLip, bodyCount);
+        prog.set4fv("uMkSkin[0]", mkSkin, bodyCount);
+        prog.set4fv("uMkBrow[0]", mkBrow, bodyCount);
+        float blemish = clamp01(p.blemish);
+        prog.set1f("uBlemish", maxFaceWidthPx > 0f ? blemish : 0f);
+        // Spot-size ring: ~1 % of the face width, growing with strength so bigger spots go too.
+        prog.set1f("uBlemishR", Math.max(2f, maxFaceWidthPx * (0.010f + 0.012f * blemish)));
 
         bindTexture(4, GLES20.GL_TEXTURE_2D, makeupDrawn ? makeup.texture : 0);
         prog.set1i("uMakeup", 4);
@@ -1085,6 +1302,9 @@ public final class BeautyRenderer {
         setColor(prog, "uShadow", p.eyeshadowColor, makeupDrawn ? clamp01(p.eyeshadow) : 0f);
         setColor(prog, "uLiner", p.eyelinerColor, makeupDrawn ? clamp01(p.eyeliner) : 0f);
         setColor(prog, "uLash", p.eyelashColor, makeupDrawn ? clamp01(p.eyelashes) : 0f);
+        bindTexture(7, GLES20.GL_TEXTURE_2D, browsDrawn ? browMap.texture : 0);
+        prog.set1i("uBrows", 7);
+        setColor(prog, "uBrow", p.browColor, browsDrawn ? clamp01(p.brows) : 0f);
         bindTexture(6, GLES20.GL_TEXTURE_2D, regionsDrawn ? regions.texture : 0);
         prog.set1i("uRegions", 6);
         if (regionsDrawn) {
@@ -1113,7 +1333,7 @@ public final class BeautyRenderer {
         } else {
             drawQuad();
         }
-        for (int i = 6; i >= 1; i--) bindTexture(i, GLES20.GL_TEXTURE_2D, 0);
+        for (int i = 7; i >= 1; i--) bindTexture(i, GLES20.GL_TEXTURE_2D, 0);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
     }
 
@@ -1122,16 +1342,27 @@ public final class BeautyRenderer {
     }
 
     /**
-     * Draws the canonical face mesh, textured with the UV-space makeup, into the makeup map
-     * (input space, like the region masks, so it follows the warp). Back-facing triangles are
-     * culled so the far cheek never paints over the nose when the head turns.
+     * Draws the canonical face mesh, textured with the UV-space makeup regions
+     * ({@link MakeupTexture}), into the makeup map (input space, like the region masks, so it
+     * follows the warp). Back-facing triangles are culled so the far cheek never shows through
+     * the nose when the head turns. The regions are soft (the pixels decide the detail), so half
+     * resolution is enough on every tier.
      */
     private boolean drawMakeup(BeautyParams p, int inW, int inH) {
         if (!p.hasMakeup() || presence <= 0f || faces.length == 0) return false;
         if (makeupTex == 0) makeupTex = GlUtil.createMipmappedTexture(MakeupTexture.create(), MakeupTexture.SIZE);
-        // Liner and lashes need full resolution; low-tier devices use half.
-        int div = config.tier == BeautyConfig.Tier.LOW ? 2 : 1;
-        return drawMeshMap(makeupTex, makeup, Math.max(16, inW / div), Math.max(16, inH / div));
+        return drawMeshMap(makeupTex, makeup, Math.max(16, inW / 2), Math.max(16, inH / 2));
+    }
+
+    /**
+     * Brow powder mask on the tracked mesh, only while brows are on: one more draw of the same
+     * mesh with the same program into a half-resolution map (a soft mask needs no more, on any
+     * tier). Its own map because the makeup and region maps use all four channels.
+     */
+    private boolean drawBrows(BeautyParams p, int inW, int inH) {
+        if (!p.hasBrows() || presence <= 0f || faces.length == 0) return false;
+        if (browTex == 0) browTex = GlUtil.createMipmappedTexture(BrowTexture.create(), BrowTexture.SIZE);
+        return drawMeshMap(browTex, browMap, Math.max(16, inW / 2), Math.max(16, inH / 2));
     }
 
     /** Retouch regions (under-eye, eye openings, highlight, folds) on the tracked mesh. */
@@ -1301,11 +1532,14 @@ public final class BeautyRenderer {
         presentProg.release();
         makeup.release();
         regions.release();
+        browMap.release();
         GlUtil.deleteTexture(regionTex);
         GlUtil.deleteTexture(makeupTex);
+        GlUtil.deleteTexture(browTex);
         GlUtil.deleteTexture(lutTex);
+        stickers.release();
         if (meshIbo != 0) GLES20.glDeleteBuffers(1, new int[]{meshIbo}, 0);
-        makeupTex = regionTex = lutTex = meshIbo = 0;
+        makeupTex = regionTex = browTex = lutTex = meshIbo = 0;
         lutKey = null;
         lutParams = null;
         lutRequested = null;

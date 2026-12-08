@@ -8,17 +8,24 @@ final class LandmarkSmoother {
 
     static final float DEFAULT_MIN_CUTOFF = 1.2f;
     static final float DEFAULT_BETA = 12f;
-    private static final float D_CUTOFF = 1.0f;
+    static final float DEFAULT_D_CUTOFF = 1.0f;
 
     private final float minCutoff;
     private final float beta;
+    /** Cutoff of the speed estimate; higher = the filter notices motion onset sooner. */
+    private final float dCutoff;
     private float[] x;
     private float[] dx;
     private long lastNs;
 
     LandmarkSmoother(float minCutoff, float beta) {
+        this(minCutoff, beta, DEFAULT_D_CUTOFF);
+    }
+
+    LandmarkSmoother(float minCutoff, float beta, float dCutoff) {
         this.minCutoff = minCutoff;
         this.beta = beta;
+        this.dCutoff = dCutoff;
     }
 
     float[] filter(float[] in, long timeNs) {
@@ -32,7 +39,7 @@ final class LandmarkSmoother {
         if (dt <= 0f || dt > 1f) dt = 1f / 30f;
         lastNs = timeNs;
 
-        float ad = alpha(D_CUTOFF, dt);
+        float ad = alpha(dCutoff, dt);
         float[] out = new float[in.length];
         for (int i = 0; i < in.length; i++) {
             float d = (in[i] - x[i]) / dt;

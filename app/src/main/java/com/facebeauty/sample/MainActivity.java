@@ -49,6 +49,7 @@ import com.facebeauty.BeautyGLView;
 import com.facebeauty.BeautyImageProcessor;
 import com.facebeauty.BeautyPanelView;
 import com.facebeauty.BeautyParams;
+import com.facebeauty.StickerPanelView;
 import com.google.common.util.concurrent.ListenableFuture;
 
 import java.io.InputStream;
@@ -70,6 +71,9 @@ public class MainActivity extends ComponentActivity {
     private BeautyGLView beautyView;
     private TextView stats;
     private View panel;
+    private StickerPanelView stickerPanel;
+    /** Chosen AR sticker; kept apart because the beauty panel's params do not carry it. */
+    private String sticker;
     private View photoOverlay;
     private ImageView photoView;
     private ProcessCameraProvider cameraProvider;
@@ -88,6 +92,13 @@ public class MainActivity extends ComponentActivity {
     private final ActivityResultLauncher<PickVisualMediaRequest> pickPhoto = registerForActivityResult(
             new ActivityResultContracts.PickVisualMedia(), uri -> {
                 if (uri != null) processPhoto(uri);
+            });
+
+    /** A video from the gallery, played through the live pipeline instead of the camera. */
+    private final ActivityResultLauncher<PickVisualMediaRequest> pickVideo = registerForActivityResult(
+            new ActivityResultContracts.PickVisualMedia(), uri -> {
+                if (uri != null) startActivity(new Intent(this, VideoLiveActivity.class).setData(uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
             });
 
     private final Runnable statsTicker = new Runnable() {
@@ -127,8 +138,19 @@ public class MainActivity extends ComponentActivity {
 
         beautyPanel.setListener(p -> {
             params.set(p);
+            params.sticker = sticker;
             beautyView.setParams(params);
         });
+        // AR stickers: opened from the "Stickers" button, shown instead of the beauty panel.
+        stickerPanel = new StickerPanelView(this);
+        stickerPanel.setVisibility(View.GONE);
+        stickerPanel.setListener(id -> {
+            sticker = id;
+            params.sticker = id;
+            beautyView.setParams(params);
+        });
+        ((LinearLayout) panel).addView(stickerPanel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         beautyPanel.setCompareListener(original -> beautyView.setParams(original ? BeautyParams.none() : params));
 
         buildButtons();
@@ -260,6 +282,9 @@ public class MainActivity extends ComponentActivity {
         addButton(row, "Photo", v -> pickPhoto.launch(new PickVisualMediaRequest.Builder()
                 .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE)
                 .build()));
+        addButton(row, "Video", v -> pickVideo.launch(new PickVisualMediaRequest.Builder()
+                .setMediaType(ActivityResultContracts.PickVisualMedia.VideoOnly.INSTANCE)
+                .build()));
         // Cycles the panel layouts: simple -> full -> live (Skin / Reshape / Makeup / Filter / Image).
         addButton(row, "Panel", v -> {
             BeautyPanelView beautyPanel = findViewById(R.id.beautyPanel);
@@ -268,8 +293,15 @@ public class MainActivity extends ComponentActivity {
             beautyPanel.setMode(next);
             if (next == BeautyPanelView.Mode.LIVE) beautyPanel.setParams(BeautyCatalog.liveDefaults());
             params.set(beautyPanel.getParams());
+            params.sticker = sticker;
             beautyView.setParams(params);
             Toast.makeText(this, next.name(), Toast.LENGTH_SHORT).show();
+        });
+        // Sticker sheet <-> beauty panel.
+        addButton(row, "Stickers", v -> {
+            boolean show = stickerPanel.getVisibility() != View.VISIBLE;
+            stickerPanel.setVisibility(show ? View.VISIBLE : View.GONE);
+            findViewById(R.id.beautyPanel).setVisibility(show ? View.GONE : View.VISIBLE);
         });
     }
 

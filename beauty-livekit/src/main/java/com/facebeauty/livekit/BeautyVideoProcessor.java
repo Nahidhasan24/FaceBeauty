@@ -14,6 +14,7 @@ import com.facebeauty.BeautyParams;
 import com.facebeauty.BeautyRenderer;
 import com.facebeauty.FaceTracker;
 import com.facebeauty.SyncedBeautyRenderer;
+import com.facebeauty.WorkHint;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -97,9 +98,12 @@ public final class BeautyVideoProcessor implements VideoProcessor {
         if (f != null) process(f);
     };
     private final Runnable drainReadyTask = this::drainReady;
+    private final Runnable pollTask = this::pollTracker;
 
     // GL thread only.
     private EglBase egl;
+    /** Performance hint for this GL thread (see {@link WorkHint}). */
+    private WorkHint glHint;
     private SyncedBeautyRenderer synced;
     private final BeautyRenderer.Target target = new BeautyRenderer.Target();
     private final SyncedBeautyRenderer.Output swap = this::onFrameRendered;
@@ -128,7 +132,10 @@ public final class BeautyVideoProcessor implements VideoProcessor {
         glThread.start();
         glHandler = new Handler(glThread.getLooper());
         EglBase.Context shared = rootEglBase.getEglBaseContext();
-        glHandler.post(() -> egl = createEgl(shared));
+        glHandler.post(() -> {
+            egl = createEgl(shared);
+            glHint = WorkHint.forCurrentThread(context, config.renderHintMs * 1_000_000L);
+        });
     }
 
     /** Thread-safe; takes effect on the next frame. */
@@ -356,7 +363,10 @@ public final class BeautyVideoProcessor implements VideoProcessor {
             busy.set(false);
 
             drainPaced();
-            frameMs = frameMs * 0.9f + (SystemClock.elapsedRealtimeNanos() - t0) / 1e6f * 0.1f;
+            schedulePollIfPending();
+            long took = SystemClock.elapsedRealtimeNanos() - t0;
+            frameMs = frameMs * 0.9f + took / 1e6f * 0.1f;
+            if (glHint != null) glHint.report(took);
         } catch (RuntimeException e) {
             Log.e(TAG, "Frame processing failed", e);
         } finally {
@@ -395,8 +405,30 @@ public final class BeautyVideoProcessor implements VideoProcessor {
         try {
             egl.makeCurrent();
             drainPaced();
+            schedulePollIfPending();
         } catch (RuntimeException e) {
             Log.e(TAG, "Drain failed", e);
+        }
+    }
+
+    /**
+     * The detection copy is still on the GPU: look again in a few ms rather than at the next
+     * camera frame, so the landmark model does not idle for up to a frame after every run.
+     */
+    private void schedulePollIfPending() {
+        if (synced != null && synced.pollTracker()) {
+            glHandler.removeCallbacks(pollTask);
+            glHandler.postDelayed(pollTask, 3);
+        }
+    }
+
+    private void pollTracker() {
+        if (disposed || egl == null || synced == null || !egl.hasSurface()) return;
+        try {
+            egl.makeCurrent();
+            schedulePollIfPending();
+        } catch (RuntimeException e) {
+            Log.e(TAG, "Poll failed", e);
         }
     }
 
@@ -463,6 +495,10 @@ public final class BeautyVideoProcessor implements VideoProcessor {
                     if (egl.hasSurface()) egl.makeCurrent();
                     if (synced != null) synced.release();
                     egl.release();
+                }
+                if (glHint != null) {
+                    glHint.close();
+                    glHint = null;
                 }
             } finally {
                 synced = null;

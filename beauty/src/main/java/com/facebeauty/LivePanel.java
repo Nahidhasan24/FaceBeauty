@@ -458,8 +458,8 @@ final class LivePanel extends LinearLayout {
      * makeup set outside the panel (setParams, the full panel) also lights up the reset button.
      */
     private static boolean sameMakeup(BeautyParams p, BeautyParams d) {
-        float[] a = {p.lipstick, p.lipGloss, p.blush, p.eyeshadow, p.eyeliner, p.eyelashes, p.lens};
-        float[] b = {d.lipstick, d.lipGloss, d.blush, d.eyeshadow, d.eyeliner, d.eyelashes, d.lens};
+        float[] a = {p.lipstick, p.lipGloss, p.blush, p.eyeshadow, p.eyeliner, p.eyelashes, p.lens, p.brows};
+        float[] b = {d.lipstick, d.lipGloss, d.blush, d.eyeshadow, d.eyeliner, d.eyelashes, d.lens, d.brows};
         for (int i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 0.005f) return false;
         return true;
     }

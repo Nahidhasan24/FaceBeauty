@@ -26,6 +26,12 @@ public final class BeautyParams {
 
     /** Edge-preserving skin smoothing (fast guided filter, keeps eyes/brows/lips sharp). */
     public float smoothing;
+    /**
+     * Removes small spots, acne and red marks on facial skin (pores and fine texture stay; eyes,
+     * brows, lips, nostrils and hair are never touched). Very dark spots such as moles are kept at
+     * low strength, and a bindi between the brows is always kept.
+     */
+    public float blemish;
     /** Skin brightening, applied only to skin (face + matching neck skin) unless {@link #whiteningOverall}. */
     public float whitening;
     /**
@@ -47,11 +53,16 @@ public final class BeautyParams {
     /** Narrower nose wings. */
     public float noseSlim;
 
-    /** Lipstick opacity. */
+    /**
+     * Lip colour strength: a tint of the person's own lips toward {@link #lipColor} (hue, and
+     * partly lightness), keeping their texture, lines and highlights. Where it goes is decided per
+     * pixel from the frame (lip colour vs the skin around the mouth, inside a soft landmark
+     * region), so it follows the real lip edge. 1 = the lips take the colour's hue fully.
+     */
     public float lipstick;
-    /** Lipstick colour as ARGB (alpha ignored). */
+    /** Lip colour as ARGB (alpha ignored). */
     public int lipColor = 0xFFC2185B;
-    /** Specular gloss on lips; only visible when lipstick &gt; 0. */
+    /** Gloss: strengthens the lips' own highlights; only visible when lipstick &gt; 0. */
     public float lipGloss;
 
     /** Whitens teeth while leaving tongue/gums alone. */
@@ -64,15 +75,32 @@ public final class BeautyParams {
      */
     public float bodySkin = 0.7f;
 
-    /** Blush on the cheek apples. */
+    /** Blush on the cheek apples (skin pixels only, not hair falling over the cheek). */
     public float blush;
     public int blushColor = 0xFFF06C8C;
-    /** Eyeshadow on the lids, fading toward the brow. */
+    /**
+     * Eyeshadow: a soft tint (lightness kept, a little deeper for dark shades) on the lid skin,
+     * strongest at the lash line and fading toward the brow. Lashes, brow hairs and the eye itself
+     * are never tinted.
+     */
     public float eyeshadow;
     public int eyeshadowColor = 0xFF9C6B5A;
-    /** Winged liner along the upper lash line. */
+    /**
+     * Eyeliner along the upper lash line, kajal-style: the person's own lash line is darkened
+     * toward {@link #eyelinerColor} and thickened a little upward onto the lid, with a soft
+     * smudge right at the lash line. No painted stroke or wing.
+     */
     public float eyeliner;
     public int eyelinerColor = 0xFF1A1414;
+    /**
+     * Fills and defines the brows: sparse gaps filled and the shape thickened slightly with a soft
+     * powder in {@link #browColor}, denser toward the lower edge with a feathered tail. Real hairs
+     * stay visible (they are only tinted toward the colour, never painted over). Only acts where
+     * the frame shows brow hair, so the powder never lands on bare skin.
+     */
+    public float brows;
+    /** Brow powder colour; the default dark brown suits black-brown South Asian hair. */
+    public int browColor = 0xFF3E2C23;
 
     /** Colour look applied to the whole frame (null = none). */
     public ColorGrade grade;
@@ -115,6 +143,8 @@ public final class BeautyParams {
     public float mouthSize;
     /** -1 closer .. +1 wider-set eyes. */
     public float eyeDistance;
+    /** -1 lower .. +1 raised brows (the eyes stay where they are). */
+    public float browLift;
 
     // ---- image (whole frame, after the colour look; all -1..1, 0 = unchanged)
     /** -1 darker .. +1 brighter (a gamma curve, so whites and blacks never clip). */
@@ -130,7 +160,10 @@ public final class BeautyParams {
     /** Coloured contact lenses (iris recolour, pupil and eye whites untouched). */
     public float lens;
     public int lensColor = 0xFF6E4B2A;
-    /** Fuller upper lashes. */
+    /**
+     * Fuller upper lashes: the person's own lashes darkened toward {@link #eyelashColor} and
+     * thickened a little (no drawn lash strokes, so nothing shows when the eye moves).
+     */
     public float eyelashes;
     public int eyelashColor = 0xFF100C0C;
 
@@ -143,6 +176,13 @@ public final class BeautyParams {
     public String makeupLook;
     /** Intensity {@link #makeupLook} was applied at, 0..1. */
     public float makeupIntensity;
+
+    // ---- AR sticker
+    /**
+     * Id of the {@link Stickers} sticker drawn on every tracked face (ears, glasses, face paint) or
+     * over the whole frame (grids), or null for none. Unknown ids are ignored.
+     */
+    public String sticker;
 
     public BeautyParams() {
     }
@@ -158,6 +198,7 @@ public final class BeautyParams {
         lut = o.lut;
         preset = o.preset;
         makeupLook = o.makeupLook;
+        sticker = o.sticker;
         return this;
     }
 
@@ -256,9 +297,12 @@ public final class BeautyParams {
 
     // ------------------------------------------------------------ clearing
 
-    /** Turns off skin retouch: smoothing, whitening, tint, tan, rosy, clarity, under-eye, folds, highlight, eyes, teeth. */
+    /**
+     * Turns off skin retouch: smoothing, blemish removal, whitening, tint, tan, rosy, clarity,
+     * under-eye, folds, highlight, eyes, teeth.
+     */
     public BeautyParams clearSkin() {
-        smoothing = whitening = skinTintAmount = tan = rosy = sharpen = 0f;
+        smoothing = blemish = whitening = skinTintAmount = tan = rosy = sharpen = 0f;
         darkCircles = smileLines = highlight = eyeBrighten = teethWhiten = 0f;
         return this;
     }
@@ -266,16 +310,16 @@ public final class BeautyParams {
     /** Turns off every reshape effect. */
     public BeautyParams clearReshape() {
         eyeEnlarge = faceSlim = faceSmall = chinSlim = chinLength = cheekbone = 0f;
-        forehead = noseSlim = noseLength = mouthSize = eyeDistance = 0f;
+        forehead = noseSlim = noseLength = mouthSize = eyeDistance = browLift = 0f;
         return this;
     }
 
     /**
-     * Turns off lipstick, gloss, blush, eyeshadow, eyeliner, lashes and lenses (colours are kept),
-     * and forgets the {@link MakeupLook}.
+     * Turns off lipstick, gloss, blush, eyeshadow, eyeliner, lashes, brows and lenses (colours are
+     * kept), and forgets the {@link MakeupLook}.
      */
     public BeautyParams clearMakeup() {
-        lipstick = lipGloss = blush = eyeshadow = eyeliner = eyelashes = lens = 0f;
+        lipstick = lipGloss = blush = eyeshadow = eyeliner = eyelashes = brows = lens = 0f;
         makeupLook = null;
         makeupIntensity = 0f;
         return this;
@@ -324,6 +368,7 @@ public final class BeautyParams {
         for (ColorField c : COLORS) c.set.set(out, BeautyCatalog.blend(c.get.get(a), c.get.get(b), t));
         out.preset = t < 0.5f ? a.preset : b.preset;
         out.makeupLook = t < 0.5f ? a.makeupLook : b.makeupLook;
+        out.sticker = t < 0.5f ? a.sticker : b.sticker;
 
         float ea = a.lookStrength(), eb = b.lookStrength();
         BeautyParams near = t < 0.5f ? a : b;
@@ -375,6 +420,7 @@ public final class BeautyParams {
             if (grade != null) o.put("grade", grade.toJson());
             if (preset != null) o.put("preset", preset);
             if (makeupLook != null) o.put("makeupLook", makeupLook);
+            if (sticker != null) o.put("sticker", sticker);
             return o.toString();
         } catch (JSONException e) {
             throw new IllegalStateException(e);
@@ -398,6 +444,7 @@ public final class BeautyParams {
             p.grade = g != null ? ColorGrade.fromJson(g) : null;
             p.preset = o.isNull("preset") ? null : o.getString("preset");
             p.makeupLook = o.isNull("makeupLook") ? null : o.getString("makeupLook");
+            p.sticker = o.isNull("sticker") ? null : o.getString("sticker");
         } catch (JSONException | IllegalArgumentException e) {
             throw new IllegalArgumentException("Not a BeautyParams JSON: " + e.getMessage(), e);
         }
@@ -549,6 +596,11 @@ public final class BeautyParams {
         return blush > 0f || eyeshadow > 0f || eyeliner > 0f || eyelashes > 0f;
     }
 
+    /** Brow fill is on (it has its own small mask map, drawn only then). */
+    boolean hasBrows() {
+        return brows > 0f;
+    }
+
     /** Any image adjustment is on. */
     boolean hasImage() {
         return brightness != 0f || contrast != 0f || saturation != 0f || warmth != 0f;
@@ -596,6 +648,7 @@ public final class BeautyParams {
 
     private static final FloatField[] FLOATS = {
             new FloatField("smoothing", true, p -> p.smoothing, (p, v) -> p.smoothing = v),
+            new FloatField("blemish", true, p -> p.blemish, (p, v) -> p.blemish = v),
             new FloatField("whitening", true, p -> p.whitening, (p, v) -> p.whitening = v),
             new FloatField("whiteningOverall", false, p -> p.whiteningOverall, (p, v) -> p.whiteningOverall = v),
             new FloatField("rosy", true, p -> p.rosy, (p, v) -> p.rosy = v),
@@ -612,6 +665,7 @@ public final class BeautyParams {
             new FloatField("blush", true, p -> p.blush, (p, v) -> p.blush = v),
             new FloatField("eyeshadow", true, p -> p.eyeshadow, (p, v) -> p.eyeshadow = v),
             new FloatField("eyeliner", true, p -> p.eyeliner, (p, v) -> p.eyeliner = v),
+            new FloatField("brows", true, p -> p.brows, (p, v) -> p.brows = v),
             new FloatField("gradeStrength", false,p -> p.gradeStrength, (p, v) -> p.gradeStrength = v),
             new FloatField("skinTintAmount", true, p -> p.skinTintAmount, (p, v) -> p.skinTintAmount = v),
             new FloatField("darkCircles", true, p -> p.darkCircles, (p, v) -> p.darkCircles = v),
@@ -629,6 +683,7 @@ public final class BeautyParams {
             new FloatField("noseLength", true, p -> p.noseLength, (p, v) -> p.noseLength = v),
             new FloatField("mouthSize", true, p -> p.mouthSize, (p, v) -> p.mouthSize = v),
             new FloatField("eyeDistance", true, p -> p.eyeDistance, (p, v) -> p.eyeDistance = v),
+            new FloatField("browLift", true, p -> p.browLift, (p, v) -> p.browLift = v),
             new FloatField("lens", true, p -> p.lens, (p, v) -> p.lens = v),
             new FloatField("eyelashes", true, p -> p.eyelashes, (p, v) -> p.eyelashes = v),
             new FloatField("presetIntensity", true, p -> p.presetIntensity, (p, v) -> p.presetIntensity = v),
@@ -640,6 +695,7 @@ public final class BeautyParams {
             new ColorField("blushColor", p -> p.blushColor, (p, c) -> p.blushColor = c),
             new ColorField("eyeshadowColor", p -> p.eyeshadowColor, (p, c) -> p.eyeshadowColor = c),
             new ColorField("eyelinerColor", p -> p.eyelinerColor, (p, c) -> p.eyelinerColor = c),
+            new ColorField("browColor", p -> p.browColor, (p, c) -> p.browColor = c),
             new ColorField("skinTint", p -> p.skinTint, (p, c) -> p.skinTint = c),
             new ColorField("lensColor", p -> p.lensColor, (p, c) -> p.lensColor = c),
             new ColorField("eyelashColor", p -> p.eyelashColor, (p, c) -> p.eyelashColor = c),

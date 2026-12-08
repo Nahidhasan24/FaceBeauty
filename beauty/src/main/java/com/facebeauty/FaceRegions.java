@@ -44,6 +44,12 @@ final class FaceRegions {
     static final int LOWER_LIP = 14;
     static final int MOUTH_RIGHT = 61;
     static final int MOUTH_LEFT = 291;
+    /** Outer edge of the upper lip (top centre) and of the lower lip (bottom centre). */
+    static final int LIP_TOP = 0;
+    static final int LIP_BOTTOM = 17;
+    /** Bindi zone (blemish removal keeps it): from between the brows up the forehead centre. */
+    static final int BINDI_LOW = 8;
+    static final int BINDI_HIGH = 151;
 
     /** The refined (478-point) model adds the irises: centre, then 4 points on the edge. */
     static final int IRIS_LANDMARKS = 478;

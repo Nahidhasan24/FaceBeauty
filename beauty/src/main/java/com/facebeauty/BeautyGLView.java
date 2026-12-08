@@ -50,6 +50,8 @@ public class BeautyGLView extends GLSurfaceView {
     private volatile CaptureCallback pendingCapture;
     private volatile FaceTracker tracker;
     private volatile SyncedBeautyRenderer renderer;
+    /** A request made before the GL context existed; served once it does. GL thread only. */
+    private Runnable pendingInput;
     private volatile float fps;
 
     // GL thread.
@@ -69,6 +71,17 @@ public class BeautyGLView extends GLSurfaceView {
         hasDisplay = true;
         countFps();
     };
+    /**
+     * New landmarks (or a pending detection readback): feed the model on the GL thread without
+     * drawing. A requestRender() here would swap the same frame to the screen again, costing a
+     * full-screen pass and a buffer for nothing, ten-plus times a second.
+     */
+    private final Runnable pollTracker = this::pollTrackerNow;
+    private final Runnable queuePoll = () -> queueEvent(pollTracker);
+    private volatile String stats = "";
+    private int inputFrames;
+    /** Performance hint for the GL thread (see {@link WorkHint}); GL thread only. */
+    private WorkHint glHint;
     private boolean hasDisplay;
     private long lastFrameTs = Long.MIN_VALUE;
     private Fbo captureFbo;
@@ -137,9 +150,19 @@ public class BeautyGLView extends GLSurfaceView {
      * Creates a new input SurfaceTexture of the given buffer size (as the producer reports it,
      * e.g. CameraX {@code SurfaceRequest#getResolution()}); the callback runs on the main thread.
      * The previous input stays alive until {@link #releaseInputSurface} is called for it.
+     * <p>Safe to call before the view's GL surface exists (for example right after
+     * {@code setContentView}): the surface is created and handed over once it does. When the
+     * view's GL context is recreated (after {@code onPause}/{@code onResume} on some devices) the
+     * input is lost; request a new one in {@code onResume} if your producer does not do it itself.
      */
     public void requestInputSurface(int width, int height, SurfaceTextureCallback callback) {
         queueEvent(() -> {
+            // Events can run before onSurfaceCreated, with no GL context: a texture made now would
+            // be invalid and onSurfaceCreated would drop the input anyway. Do it once it exists.
+            if (renderer == null) {
+                pendingInput = () -> requestInputSurface(width, height, callback);
+                return;
+            }
             int tex = GlUtil.createExternalTexture();
             SurfaceTexture st = new SurfaceTexture(tex);
             st.setDefaultBufferSize(width, height);
@@ -210,6 +233,8 @@ public class BeautyGLView extends GLSurfaceView {
     }
 
     private void releaseGl() {
+        if (glHint != null) glHint.close();
+        glHint = null;
         SyncedBeautyRenderer r = renderer;
         if (r != null) r.release();
         renderer = null;
@@ -235,10 +260,11 @@ public class BeautyGLView extends GLSurfaceView {
         @Override
         public void onSurfaceCreated(GL10 unused, EGLConfig eglConfig) {
             if (tracker == null) tracker = new FaceTracker(getContext(), config);
+            if (glHint == null) glHint = WorkHint.forCurrentThread(getContext(), config.renderHintMs * 1_000_000L);
             // Each camera frame waits (briefly) for its own landmarks, so effects never trail
             // the face; new landmarks wake the GL thread to show the frames they complete.
             SyncedBeautyRenderer r = new SyncedBeautyRenderer(config, tracker, config.maxSyncDelayMs,
-                    BeautyGLView.this::requestRender);
+                    () -> queueEvent(pollTracker));
             r.setParams(params);
             r.init();
             renderer = r;
@@ -247,6 +273,9 @@ public class BeautyGLView extends GLSurfaceView {
             captureFbo = null;
             display.framebuffer = 0;
             hasDisplay = false;
+            Runnable pending = pendingInput;
+            pendingInput = null;
+            if (pending != null) pending.run();
         }
 
         @Override
@@ -257,17 +286,24 @@ public class BeautyGLView extends GLSurfaceView {
 
         @Override
         public void onDrawFrame(GL10 unused) {
+            long t0 = SystemClock.elapsedRealtimeNanos();
+            boolean drew = drawFrame();
+            if (drew && glHint != null) glHint.report(SystemClock.elapsedRealtimeNanos() - t0);
+        }
+
+        /** @return true if a camera frame was processed (work worth reporting to the hint) */
+        private boolean drawFrame() {
             SyncedBeautyRenderer r = renderer;
             if (input == null || r == null) {
                 GLES20.glClearColor(0f, 0f, 0f, 1f);
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
-                return;
+                return false;
             }
             try {
                 input.updateTexImage();
             } catch (RuntimeException e) {
                 Log.w(TAG, "updateTexImage failed", e);
-                return;
+                return false;
             }
             input.getTransformMatrix(texMatrix);
             long ts = input.getTimestamp();
@@ -280,13 +316,15 @@ public class BeautyGLView extends GLSurfaceView {
             displayTarget.framebuffer = display.framebuffer;
             displayTarget.width = inW;
             displayTarget.height = inH;
-            // Woken by new landmarks rather than a new camera frame: don't queue a duplicate.
-            if (ts != lastFrameTs) {
+            // Woken for another reason (new params, capture): don't queue a duplicate.
+            boolean newFrame = ts != lastFrameTs;
+            if (newFrame) {
                 lastFrameTs = ts;
+                inputFrames++;
                 r.submit(inputTex, true, texMatrix, inW, inH, ts, displayTarget, onFrame);
             }
-            // Only the newest ready frame can reach the screen; older ready ones are skipped.
-            r.drainLatest(displayTarget, onFrame);
+            // One frame shown per camera frame, a few frames behind it (see PreviewPacer).
+            r.drainPreview(displayTarget, onFrame, newFrame);
 
             screen.framebuffer = 0;
             screen.width = surfaceW;
@@ -308,7 +346,8 @@ public class BeautyGLView extends GLSurfaceView {
                 capture(r, cb, inW, inH);
             }
             // The detection copy issued during submit has usually finished on the GPU by now.
-            r.pollTracker();
+            if (r.pollTracker()) schedulePoll();
+            return newFrame;
         }
 
         /** Saves the frame currently on screen, at camera resolution. */
@@ -329,12 +368,46 @@ public class BeautyGLView extends GLSurfaceView {
         }
     }
 
+    /** GL thread. */
+    private void pollTrackerNow() {
+        SyncedBeautyRenderer r = renderer;
+        if (r != null && r.pollTracker()) schedulePoll();
+    }
+
+    /**
+     * The detection copy is still on the GPU: look again in a few ms instead of at the next
+     * camera frame (up to 33 ms later, which would idle the model for that long every run).
+     */
+    private void schedulePoll() {
+        main.removeCallbacks(queuePoll);
+        main.postDelayed(queuePoll, 3);
+    }
+
+    /**
+     * Pipeline diagnostics, refreshed every second: camera and drawn fps, how many frames the
+     * preview runs behind, landmark latency, model time, and how far predicted landmarks were
+     * from the real ones (mean / p95 px, and mean px had the newest been reused unchanged).
+     */
+    public String getStats() {
+        return stats;
+    }
+
     private void countFps() {
         long now = SystemClock.uptimeMillis();
         if (fpsStartMs == 0) fpsStartMs = now;
         frames++;
         if (now - fpsStartMs >= 1000) {
-            fps = frames * 1000f / (now - fpsStartMs);
+            float secs = (now - fpsStartMs) / 1000f;
+            fps = frames / secs;
+            SyncedBeautyRenderer r = renderer;
+            if (r != null) {
+                float[] a = r.takeAlignmentStats();
+                stats = String.format(java.util.Locale.US,
+                        "in %.1f out %.1f behind %d lat %.0f ms det %.0f ms err %.1f/%.1f px (no-pred %.1f, n %d/%d) key %.1f/%.1f px",
+                        inputFrames / secs, fps, r.getPreviewDelayFrames(), r.getLandmarkLatencyMs(),
+                        getDetectionMs(), a[0], a[1], a[2], (int) a[4], (int) a[3], a[5], a[6]);
+            }
+            inputFrames = 0;
             frames = 0;
             fpsStartMs = now;
         }

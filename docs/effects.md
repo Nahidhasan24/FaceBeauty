@@ -40,7 +40,7 @@ val mine = HeroFilter.EID_GLAM.params().noseSet(0.3f).apply { lipColor = 0xFFC62
 
 ## Makeup looks
 
-Ready-made makeup: lips, gloss, blush, eyeshadow, eyeliner, lashes and lenses together, with one strength. Unlike a hero filter, a `MakeupLook` owns only those makeup fields, so it goes on top of the user's skin, reshape and filter instead of replacing them. They are the live panel's Makeup tab.
+Ready-made makeup: lips, gloss, blush, eyeshadow, eyeliner, lashes, lenses and brows together, with one strength. Unlike a hero filter, a `MakeupLook` owns only those makeup fields, so it goes on top of the user's skin, reshape and filter instead of replacing them. They are the live panel's Makeup tab.
 
 | `MakeupLook` | Look |
 |---|---|
@@ -53,8 +53,8 @@ Ready-made makeup: lips, gloss, blush, eyeshadow, eyeliner, lashes and lenses to
 | `SMOKY` | Dark smoky lids, heavy liner and lashes, nude lips |
 | `BERRY` | Deep berry lips with matching cheeks and lids |
 | `BRIDAL` | Bengali bride: red lips, gold lids, heavy kajal and lashes |
-| `GROOMED` (men) | Evened lip colour, warm cheek contour, a faint lash-line tightline. Reads as no makeup |
-| `SHARP` (men) | Stronger contour and deeper-set, defined eyes |
+| `GROOMED` (men) | Groomed, filled brows, evened lip colour, warm cheek contour, a faint lash-line tightline. Reads as no makeup |
+| `SHARP` (men) | Bold black-brown brows, stronger contour and deeper-set, defined eyes |
 
 ```kotlin
 MakeupLook.PARTY.apply(p, 0.8f)          // party makeup at 80; skin, reshape and filter untouched
@@ -87,7 +87,7 @@ val p = BeautyParams.none().skinWhite(0.7f).noseSet(0.5f).eyeSet(0.6f).lipsNatur
 |---|---|
 | `withIntensity(t)` | Copy with every effect, and the colour look's strength, scaled by `t` (0..1). Colours and `bodySkin` are kept. One "strength" slider for any look |
 | `BeautyParams.lerp(a, b, t)` | Blend two looks: strengths, colours and colour grades mix. A colour look that only one side has fades in or out. Two different LUT images cannot mix, so the nearer one is used |
-| `clearSkin()`, `clearReshape()`, `clearMakeup()`, `clearFilter()`, `clearImage()` | Switch off one group of effects (chainable). `clearSkin()` includes `tan`; `clearMakeup()` also forgets the [makeup look](#makeup-looks); `clearImage()` resets brightness, contrast, saturation and warmth |
+| `clearSkin()`, `clearReshape()`, `clearMakeup()`, `clearFilter()`, `clearImage()` | Switch off one group of effects (chainable). `clearSkin()` includes `tan` and `blemish`; `clearReshape()` includes `browLift`; `clearMakeup()` includes `brows` and forgets the [makeup look](#makeup-looks); `clearImage()` resets brightness, contrast, saturation and warmth |
 | `toJson()` / `BeautyParams.fromJson(json)` | Save and restore a look (prefs, server, sharing). Colours are `"#AARRGGBB"`. Missing keys keep their defaults, so saved looks survive library updates. A custom `lut` bitmap is not saved |
 | `ColorGrade.lerp(a, b, t)` | Mix two colour grades |
 
@@ -107,6 +107,7 @@ Blending between two *different* grades bakes a new LUT for every new `t`. That 
 | `darkCircles` | Lifts and neutralises the under-eye area |
 | `smileLines` | Softens the nose-to-mouth folds |
 | `highlight` | Soft highlight on nose bridge, cheekbones and chin |
+| `blemish` | Removes small spots, acne and red marks; pores, fine texture, eyes, brows, lips, nostrils and hair are untouched. Moles are kept at low strength; a bindi between the brows is always kept |
 | `bodySkin` | How much neck/ear skin follows the face's whitening and smoothing (default 0.7), so the face never looks like a mask |
 
 ## Reshape
@@ -124,6 +125,7 @@ Blending between two *different* grades bakes a new LUT for every new `t`. That 
 | `noseLength` ± | Shorter (−) / longer (+) nose |
 | `mouthSize` ± | Smaller (−) / fuller (+) mouth |
 | `eyeDistance` ± | Closer (−) / wider-set (+) eyes |
+| `browLift` ± | Lower (−) / raise (+) the brows; the eyes stay put |
 
 Reshaping is a smooth mesh warp computed on the GPU, with displacement capped so the image never folds. Background close to the face bends slightly, as in every beauty app.
 
@@ -133,20 +135,21 @@ Reshaping is a smooth mesh warp computed on the GPU, with displacement capped so
 |---|---|
 | `eyeBrighten` | Whitens the eye whites (clipped to the real eye opening) and adds iris contrast |
 | `lens`, `lensColor` | Coloured contact lenses: recolours the iris and keeps the pupil, with a natural dark limbal ring, clipped by the eyelids |
-| `eyelashes`, `eyelashColor` | Fuller upper lashes |
-| `eyeliner`, `eyelinerColor` | Winged liner on the upper lash line |
-| `eyeshadow`, `eyeshadowColor` | Lid shadow fading toward the brow |
+| `eyelashes`, `eyelashColor` | Fuller upper lashes: darkens and thickens the real lash line (no drawn strands) |
+| `eyeliner`, `eyelinerColor` | Liner on the upper lash line, following the real lash line (no painted wing) |
+| `eyeshadow`, `eyeshadowColor` | Soft lid tint fading toward the brow, on skin only |
 
 ## Makeup
 
 | Field | Effect |
 |---|---|
-| `lipstick`, `lipColor` | Lipstick hue and depth; real lip texture kept; open mouth excluded (teeth never painted) |
-| `lipGloss` | Specular gloss (with lipstick) |
-| `blush`, `blushColor` | Cheek-apple blush swept toward the temples |
+| `lipstick`, `lipColor` | A tint on the pixels that look like lip against the nearby skin: the lip's own shading is kept and the hue becomes the lipstick's; the open mouth and teeth are excluded. Lips whose colour is very close to the skin fall back to the tracked lip shape |
+| `lipGloss` | Boosts the lip's own highlights (with lipstick) |
+| `blush`, `blushColor` | Cheek-apple blush swept toward the temples, on skin only |
+| `brows`, `browColor` | Fills sparse brows and defines the shape with a soft powder (denser along the lower edge, feathered tail); real hairs stay visible and the powder lands only where the frame shows brow hair. Palette `BeautyCatalog.BROW_COLORS`: black-brown, dark brown (default), brown, soft brown, grey-black |
 | `teethWhiten` | Whitens teeth; tongue and gums untouched |
 
-Makeup is painted once onto MediaPipe's canonical face layout and drawn on the tracked 478-point face mesh every frame. It follows expressions and head turns, and the far side of the face is culled when you turn.
+Makeup is decided per pixel from each frame inside soft regions of MediaPipe's canonical face layout, drawn on the tracked 478-point face mesh. The landmarks only say roughly where the lips, lash line and brows are; the frame's own colours decide where the colour goes, so it stays on the real lips and lash line when tracking is a few pixels off or a frame or two late. It follows expressions and head turns, and the far side of the face is culled when you turn.
 
 ## Filters (colour looks)
 
@@ -212,6 +215,29 @@ p.clearImage()                   // all four back to 0
 ```
 
 They are the live panel's Image tab.
+
+## Stickers
+
+AR face stickers, one at a time, in five categories. All art is drawn in code (no image assets) and baked once per selection.
+
+| Category | Stickers (`Stickers` id) |
+|---|---|
+| Cute | Kitty (`CAT`), Bunny (`BUNNY`, ears sway), Teddy (`BEAR`), Flowers (`FLOWERS`, crown), Love (`HEARTS`, pulsing heart blush and bobbing hearts), Stars (`STARS`, twinkling tiara) |
+| Funny | Glasses (`GLASSES`), Mustache (`MUSTACHE`), Clown (`CLOWN`), Piggy (`PIG`), Doggy (`DOG`, the tongue shows when the mouth opens) |
+| Magic | Particles and glow: Love Burst (`LOVE_BURST`), Angel (`ANGEL`, wings, halo, gold dust), Butterfly (`BUTTERFLIES`), Sakura (`SAKURA`, falling petals), Snow (`SNOW`, snowfall and frosty breath), Party (`PARTY`, confetti, cannons when the mouth opens), Neon (`NEON`, glowing glasses), Fire (`FIRE`, flames and embers around the face) |
+| Make Up | Face paint on the face mesh: Freckles (`FRECKLES`), Glitter (`GLITTER`), Bindi (`BINDI`), Flag (`FLAG`, Bangladesh flag on the cheeks), Whiskers (`WHISKERS`) |
+| Grid | The whole output repeated: 2x2 (`GRID_2X2`), 3x3 (`GRID_3X3`), Mirror (`MIRROR`, side by side, the second half mirrored) |
+
+```kotlin
+p.sticker = Stickers.CAT                 // null = none
+view.setParams(p)                         // or videoProcessor.setParams / BeautyImageProcessor
+Stickers.of(Stickers.Category.CUTE)       // the Cute stickers
+Stickers.thumbnail(Stickers.CAT, 96)      // preview bitmap for your own UI
+```
+
+`StickerPanelView` is a ready-made picker (Cute / Funny / Magic / Make Up / Grid tabs, thumbnails, "None" first); its `setListener` reports the chosen id.
+
+Stickers follow every tracked face's position, size, tilt and head turn (parts on the far side squash and fade), stay on a reshaped face, and fade out with tracking. Face paint is painted in MediaPipe's canonical face UV space like the built-in makeup, so it follows expressions and reshape. Stickers are animated: springy ears and crowns, wiggles and glints, particles (petals, snow, confetti, sparks) with glow, and reactions when the mouth opens or the user blinks, smiles, nods or turns the head. Particles stop when the face is lost and finish their life. A grid replaces any face sticker. Stickers are drawn after the colour look and image adjustments, so filters do not tint them. In live pipelines the art is baked off the GL thread, so a new sticker can appear a few frames after it is picked.
 
 ## Cost
 

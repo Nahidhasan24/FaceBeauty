@@ -16,11 +16,12 @@ Real-time, on-device face beautification for Android: skin retouch, face reshape
 |---|---|
 | Beauty | Hero filters tuned for South Asian taste: Everyday, Fair glow, Kajal, Eid glam, Bridal. Feature sets: Skin white, Nose set, Eye set, Lips natural, Face V-line |
 | Filters | 63 live-streaming filters (`ColorFilters`): Nature, Grey, Peach, Bright, Pink, Cold tone, Warm tone, Personality, Fresh, Fade. Looks: Natural, White, Golden, Silky, Glow, Fresh, Rosy, Peach, Milk, Bronze, Mono. Custom LUT images (PNG) |
-| Skin | Smooth, Whiten, Skin tone (golden, peach, porcelain, bronze, rosy), Rosy, Tan, Clarity, Dark circles, Smile lines, Highlight, Neck match |
-| Reshape | Big eyes, Slim face, Small face, V chin, Chin length ±, Cheekbones, Forehead ±, Slim nose, Nose length ±, Mouth ±, Eye distance ± |
+| Skin | Smooth, Whiten, Skin tone (golden, peach, porcelain, bronze, rosy), Rosy, Tan, Blemish (acne), Clarity, Dark circles, Smile lines, Highlight, Neck match |
+| Reshape | Big eyes, Slim face, Small face, V chin, Chin length ±, Cheekbones, Forehead ±, Slim nose, Nose length ±, Mouth ±, Eye distance ±, Brow lift ± |
 | Eyes | Bright eyes, Coloured lenses, Lashes, Eyeliner, Eyeshadow, Dark circles |
-| Makeup | Lipstick (with gloss), Blush, Eyeshadow, Eyeliner, Lashes, Teeth whitening. 11 makeup looks (`MakeupLook`): Nude, Soft pink, Coral, Kajal, Doe eyes, Party, Smoky, Berry, Bridal; Groomed and Sharp for men |
+| Makeup | Lipstick (with gloss), Blush, Brows, Eyeshadow, Eyeliner, Lashes, Teeth whitening. 11 makeup looks (`MakeupLook`): Nude, Soft pink, Coral, Kajal, Doe eyes, Party, Smoky, Berry, Bridal; Groomed and Sharp for men |
 | Image | Brightness ±, Contrast ±, Saturation ±, Warmth ± (whole frame, after the filter) |
+| Stickers | 27 animated AR stickers drawn in code (`Stickers`, picker `StickerPanelView`): Cute (kitty, bunny, teddy, flower crown, hearts, stars), Funny (glasses, mustache, clown, piggy, doggy), Magic particle and glow effects (love burst, angel, butterflies, sakura, snow, party, neon, fire), Make Up face paint (freckles, glitter, bindi, flag, whiskers), Grid (2x2, 3x3, mirror) |
 
 ![The same looks on three different faces](docs/images/gallery.jpg)
 

@@ -40,5 +40,11 @@
         <activity
             android:name=".DemoRenderActivity"
             android:exported="true" />
+        <activity
+            android:name=".VideoLiveActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
     </application>
 </manifest>

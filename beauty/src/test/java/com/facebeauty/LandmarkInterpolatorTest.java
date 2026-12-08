@@ -1,6 +1,7 @@
 package com.facebeauty;
 
 import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertSame;
 
@@ -58,5 +59,31 @@ public class LandmarkInterpolatorTest {
         assertSame(a, lerp.interpolate(a, a, 5));
         FaceFrame sameTime = frame(5, 3f, 4f);
         assertSame(sameTime, lerp.interpolate(a, sameTime, 5));
+    }
+
+    @Test
+    public void extrapolatesAlongRecentMotionWithGainAndLimit() {
+        LandmarkInterpolator lerp = new LandmarkInterpolator();
+        FaceFrame a = frame(0, 0f, 0f);
+        FaceFrame b = frame(100, 1f, 2f); // moving +0.01, +0.02 per ns-unit
+        // 50 ahead at gain 1: half the last step again.
+        assertArrayEquals(new float[]{1.5f, 3f}, lerp.extrapolate(a, b, 150, 1f, 1000, 1000).faces[0], 1e-6f);
+        // Gain 0.8 undershoots.
+        assertArrayEquals(new float[]{1.4f, 2.8f}, lerp.extrapolate(a, b, 150, 0.8f, 1000, 1000).faces[0], 1e-6f);
+        // Never further ahead than maxAhead.
+        assertArrayEquals(new float[]{1.5f, 3f}, lerp.extrapolate(a, b, 900, 1f, 50, 1000).faces[0], 1e-6f);
+        // The result carries the frame's time.
+        assertEquals(150L, lerp.extrapolate(a, b, 150, 1f, 1000, 1000).timestampNs);
+    }
+
+    @Test
+    public void extrapolationFallsBackToNewestWhenMotionUnknown() {
+        LandmarkInterpolator lerp = new LandmarkInterpolator();
+        FaceFrame b = frame(100, 1f, 2f);
+        assertSame(b, lerp.extrapolate(null, b, 150, 1f, 1000, 1000));
+        assertSame("not after newest", b, lerp.extrapolate(frame(0, 0f, 0f), b, 100, 1f, 1000, 1000));
+        assertSame("gap too long", b, lerp.extrapolate(frame(0, 0f, 0f), b, 150, 1f, 1000, 50));
+        assertSame("faces differ", b, lerp.extrapolate(new FaceFrame(new float[][]{{0f, 0f}, {1f, 1f}}, 0), b, 150, 1f, 1000, 1000));
+        assertSame("no face", FaceFrame.EMPTY, lerp.extrapolate(frame(0, 0f, 0f), FaceFrame.EMPTY, 150, 1f, 1000, 1000));
     }
 }
