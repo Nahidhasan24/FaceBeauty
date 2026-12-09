@@ -23,6 +23,7 @@ public class SkinLookTest {
         assertEquals(0f, l[BeautyRenderer.LOOK_GLOW], 0f);
         assertEquals(0f, l[BeautyRenderer.LOOK_CHROMA], 0f);
         assertEquals(0f, l[BeautyRenderer.LOOK_LOW_LIFT], 0f);
+        assertEquals(0f, l[BeautyRenderer.LOOK_CAST], 0f);
     }
 
     @Test
@@ -74,6 +75,7 @@ public class SkinLookTest {
             // Chroma from the base: never all of it (the shader adds at most 0.6 in the dark, capped at 0.9).
             assertTrue(l[BeautyRenderer.LOOK_CHROMA] <= 0.5f);
             assertTrue(l[BeautyRenderer.LOOK_LOW_LIFT] >= 0f && l[BeautyRenderer.LOOK_LOW_LIFT] <= 1f);
+            assertTrue(l[BeautyRenderer.LOOK_CAST] >= 0f && l[BeautyRenderer.LOOK_CAST] <= 1f);
         }
         BeautyParams p = BeautyParams.none();
         p.smoothing = 5f;

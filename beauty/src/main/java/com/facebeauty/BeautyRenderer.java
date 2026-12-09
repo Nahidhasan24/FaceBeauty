@@ -1430,7 +1430,7 @@ public final class BeautyRenderer {
         prog.set4f("uWide", 1.5f * statSpread / mean.width, 1.5f * statSpread / mean.height,
                 lk[LOOK_WIDE], lk[LOOK_CHROMA]);
         prog.set4fv("uRef[0]", faceRef, 3);
-        prog.set4f("uLow", lk[LOOK_LOW_LIFT], 0f, 0f, 0f);
+        prog.set4f("uLow", lk[LOOK_LOW_LIFT], lk[LOOK_CAST], 0f, 0f);
         prog.set1f("uSharpen", clamp01(p.sharpen));
         prog.set1f("uFaceClarity", lk[LOOK_CLARITY]);
         prog.set1f("uWhiteLift", lk[LOOK_LIFT]);
@@ -1516,7 +1516,8 @@ public final class BeautyRenderer {
     static final int LOOK_GLOW = 7;
     static final int LOOK_CHROMA = 8;
     static final int LOOK_LOW_LIFT = 9;
-    static final int LOOK_SIZE = 10;
+    static final int LOOK_CAST = 10;
+    static final int LOOK_SIZE = 11;
 
     /**
      * Skin look uniforms from the params (pure; unit-tested). Smoothing: blend toward the guided
@@ -1539,6 +1540,8 @@ public final class BeautyRenderer {
         out[LOOK_CHROMA] = 0.5f * smooth;
         // Dim-room face lift rides on whitening, full from 25 % of it.
         out[LOOK_LOW_LIFT] = Math.min(1f, white * 4f);
+        // Warm-light white balance: on with the beauty look (whitening or smoothing).
+        out[LOOK_CAST] = Math.min(1f, Math.max(white, smooth) * 4f);
         return out;
     }
 

@@ -243,8 +243,35 @@ final class Shaders {
      * scale > 0 magnifies (eyes), move translates content (jaw, chin, nose). Computed per vertex
      * of a fine grid so the fragment shader pays nothing for warping.
      */
+    /**
+     * Warm-light white balance (COMPOSITE_VS / COMPOSITE_FS). Warmth = log(red / blue) of the
+     * low-res mean: a 3x3 grid over the frame (scene) and the face's skin refs. Neutral-lit frames
+     * stay below CAST_T0 for scene + skin warmth (the skin's term capped at the scene's +
+     * CAST_D); the cast amount (log red/blue to take out) is CAST_K x (sum - CAST_S0), faded in
+     * from CAST_T0 to CAST_T1 and capped at CAST_MAX. The frame takes CAST_FRAME of it, skin
+     * CAST_SKIN, but skin warmth never drops below CAST_FLOOR. Measured on dim/dark warm test
+     * clips and well-lit clips (see CHANGELOG).
+     */
+    static final float CAST_K = 0.5f;
+    static final float CAST_S0 = 0.75f;
+    static final float CAST_T0 = 1.05f;
+    static final float CAST_T1 = 1.35f;
+    static final float CAST_D = 0.3f;
+    static final float CAST_MAX = 0.8f;
+    static final float CAST_FRAME = 0.6f;
+    static final float CAST_SKIN = 1.2f;
+    static final float CAST_FLOOR = 0.45f;
+
     static final String COMPOSITE_VS = ""
             + "#define MAX_OPS " + MAX_OPS + "\n"
+            + "#define CAST_K " + CAST_K + "\n"
+            + "#define CAST_T0 " + CAST_T0 + "\n"
+            + "#define CAST_T1 " + CAST_T1 + "\n"
+            + "#define CAST_D " + CAST_D + "\n"
+            + "#define CAST_S0 " + CAST_S0 + "\n"
+            + "#define CAST_MAX " + CAST_MAX + "\n"
+            + "#define CAST_SKIN " + CAST_SKIN + "\n"
+            + "#define CAST_FLOOR " + CAST_FLOOR + "\n"
             + "attribute vec2 aPos;\n"
             + "uniform vec4 uPosXform;\n"
             + "uniform vec4 uPosRot;\n"
@@ -261,23 +288,28 @@ final class Shaders {
             + "varying vec4 vLow;\n"
             // How dark the whole scene is (0 = lit, 1 = dark room), with or without a face.
             + "varying float vScene;\n"
+            // Warm-light (tungsten, yellow bulb) white balance: rgb = the gains for the whole cast
+            // (1 = none), w = the share of it skin takes (the frame takes CAST_FRAME).
+            + "varying vec4 vCast;\n"
             + "#ifndef NO_VTF\n"
             + "uniform sampler2D uMean;\n"
             + "uniform vec4 uRef[3];\n" // face 0 skin refs (uv): cheeks; forehead; chin, -, presence
-            + "uniform vec4 uLow;\n"    // x = low-light lift amount
+            + "uniform vec4 uLow;\n"    // x = low-light lift amount, y = warm-cast correction amount
             + "const vec3 LUMA = vec3(0.299, 0.587, 0.114);\n"
             + "vec3 refAt(vec2 uv) { return texture2D(uMean, uv).rgb; }\n"
-            // Scene brightness: a 3x3 grid over the frame.
-            + "float sceneLuma() {\n"
-            + "  float sl = 0.0;\n"
+            // Scene colour: the mean of a 3x3 grid over the frame.
+            + "vec3 sceneColor() {\n"
+            + "  vec3 s = vec3(0.0);\n"
             + "  for (int i = 0; i < 3; i++) {\n"
             + "    for (int j = 0; j < 3; j++) {\n"
-            + "      sl += dot(refAt(vec2(float(i) + 0.5, float(j) + 0.5) / 3.0), LUMA);\n"
+            + "      s += refAt(vec2(float(i) + 0.5, float(j) + 0.5) / 3.0);\n"
             + "    }\n"
             + "  }\n"
-            + "  return sl / 9.0;\n"
+            + "  return s / 9.0;\n"
             + "}\n"
-            + "void lowLight(float sl) {\n"
+            + "float warmth(vec3 c) { return log((c.r + 0.004) / (c.b + 0.004)); }\n"
+            + "void lowLight(vec3 sc) {\n"
+            + "  float sl = dot(sc, LUMA);\n"
             + "  vec3 k0 = refAt(uRef[0].xy);\n"
             + "  vec3 k1 = refAt(uRef[0].zw);\n"
             + "  vec3 k2 = refAt(uRef[1].xy);\n"
@@ -294,15 +326,35 @@ final class Shaders {
             + "  float dim = smoothstep(0.46, 0.26, fl) * smoothstep(0.48, 0.30, sl) * uRef[2].w;\n"
             + "  float g = mix(1.0, clamp(0.42 / max(fl, 0.05), 1.0, 1.6), dim * uLow.x);\n"
             + "  vLow = vec4(g, dim, fl, dim * uLow.x);\n"
+            // Warm cast (tungsten, yellow bulbs): the warmth (log red/blue) of the scene plus that of
+            // the face's skin (the refs near the trimmed brightness: a beard or a highlight does not
+            // count), the skin's capped at the scene's + CAST_D so warm skin (olive, golden, brown) in
+            // a neutral room does not add up to a cast. Only past what neutral-lit frames reach
+            // (CAST_T0) is it a cast. The correction is a white balance: red down, blue up, in the
+            // direction a tungsten bulb shifts skin, scaled so the skin keeps its brightness. The
+            // skin takes more of it than the frame (w = its share), but is never made cooler than
+            // natural skin is under neutral light (CAST_FLOOR): brown skin does not turn grey or pink.
+            + "  vec3 kw = vec3(1.0) - smoothstep(vec3(0.03), vec3(0.12), abs(vec3(l.x, l.y, l.z) - fl)) + 0.01;\n"
+            + "  vec2 kv = vec2(1.0) - smoothstep(vec2(0.03), vec2(0.12), abs(vec2(l.w, l4) - fl)) + 0.01;\n"
+            + "  vec3 skc = (k0 * kw.x + k1 * kw.y + k2 * kw.z + k3 * kv.x + k4 * kv.y) / (kw.x + kw.y + kw.z + kv.x + kv.y);\n"
+            + "  float ws = warmth(sc);\n"
+            + "  float wk = warmth(skc);\n"
+            + "  float sw = ws + min(wk, ws + CAST_D);\n"
+            + "  float t = CAST_K * (sw - CAST_S0) * smoothstep(CAST_T0, CAST_T1, sw);\n"
+            + "  t = min(t, CAST_MAX) * uRef[2].w * uLow.y;\n"
+            + "  float ts = min(CAST_SKIN * t, max(wk - CAST_FLOOR, 0.0));\n"
+            + "  vec3 gn = exp(vec3(-0.3, 0.0, 0.7) * t);\n"
+            + "  vCast = vec4(gn * (dot(skc, LUMA) / max(dot(skc * gn, LUMA), 0.01)), ts / max(t, 0.001));\n"
             + "}\n"
             + "#endif\n"
             + "void main() {\n"
             + "  vLow = vec4(1.0, 0.0, 0.0, 0.0);\n"
             + "  vScene = 0.0;\n"
+            + "  vCast = vec4(1.0);\n"
             + "#ifndef NO_VTF\n"
-            + "  float sl = sceneLuma();\n"
-            + "  vScene = smoothstep(0.40, 0.22, sl);\n"
-            + "  if (uRef[2].w > 0.0) lowLight(sl);\n"
+            + "  vec3 sc = sceneColor();\n"
+            + "  vScene = smoothstep(0.40, 0.22, dot(sc, LUMA));\n"
+            + "  if (uRef[2].w > 0.0) lowLight(sc);\n"
             + "#endif\n"
             + "  vec2 q = aPos * uWarpSize;\n"
             + "  for (int i = 0; i < MAX_OPS; i++) {\n"
@@ -320,6 +372,7 @@ final class Shaders {
     /** Everything else, in one full-resolution pass. */
     static final String COMPOSITE_FS = ""
             + "#define MAX_BODY " + MAX_BODY + "\n"
+            + "#define CAST_FRAME " + CAST_FRAME + "\n"
             + "uniform INPUT_SAMPLER uInput;\n"
             + "uniform sampler2D uMean;\n"
             + "uniform sampler2D uDev;\n"
@@ -379,6 +432,7 @@ final class Shaders {
             + "varying vec2 vUv;\n"
             + "varying float vScene;\n" // how dark the scene is, face or not (COMPOSITE_VS)
             + "varying vec4 vLow;\n" // dim-room lift, dim factor, face brightness, lift amount (COMPOSITE_VS)
+            + "varying vec4 vCast;\n" // warm-light white balance: gains, skin's share (COMPOSITE_VS)
             + "const vec3 LUMA = vec3(0.299, 0.587, 0.114);\n"
             + "float luma(vec3 c) { return dot(c, LUMA); }\n"
             // Pegtop soft light: tints while keeping the skin's own shading.
@@ -593,6 +647,13 @@ final class Shaders {
             // Pixels clearly darker than their surroundings (brow and lash hairs, nostrils, strands)
             // are features, not skin, even where their colour is skin-like.
             + "  float mlum = luma(mean);\n"
+            // Warm light: white balance over the frame (some of the room's warmth stays), more of it on
+            // skin anywhere (face, neck, hands: no seam between them); near-white highlights stay neutral.
+            + "  if (vCast.b > 1.0001) {\n"
+            + "    float cw = mix(CAST_FRAME, vCast.w, max(tone, skinProb(c)));\n"
+            + "    cw *= 1.0 - smoothstep(0.8, 1.0, min(min(c.r, c.g), c.b));\n"
+            + "    c *= mix(vec3(1.0), vCast.rgb, cw);\n"
+            + "  }\n"
             // 3a. Dim room: an exposure lift on the face and neck (not the noisy, unsmoothed rest of the
             // frame), on a curve that keeps white white and black black; the skin was smoothed above,
             // so its noise is not lifted with it. Colour grows with the square root of the lift only,
