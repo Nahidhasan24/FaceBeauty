@@ -146,7 +146,17 @@ public final class BeautyRenderer {
     // Face state.
     private float[][] faces = new float[0][];
     private float[][] predicted = new float[0][];
+    /** Face present (0-1, fade state): skin smoothing, whitening, the neck and dim-room lift. */
     private float presence;
+    /**
+     * How far the landmarks can be trusted (0-1, fade state; flow tracking's confidence, else 1).
+     * Only effects that show where the landmarks are wrong (makeup, brows, lip and eye masks,
+     * reshape, iris, stickers) fade with it: a feathered skin mask a little off is invisible,
+     * while switching smoothing off and on would make the face flicker in dim rooms.
+     */
+    private float trust = 1f;
+    /** presence x trust: visibility of the landmark-exact effects. */
+    private float precise;
     private long lastFrameNs;
     private float maxFaceWidthPx;
     /** Blur spread of this frame's statistics pass (low-res px), for the wider smoothing base. */
@@ -240,9 +250,12 @@ public final class BeautyRenderer {
         fixedFaces = frame;
     }
 
-    /** How visible face effects were on the last {@link #render} (0-1, fade state). GL thread. */
+    /**
+     * How visible the landmark-exact effects (makeup, brows, reshape) were on the last
+     * {@link #render} (0-1, fade state). GL thread.
+     */
     float effectPresence() {
-        return presence;
+        return precise;
     }
 
     /** Landmarks for the next {@link #render} call; enables fade but no prediction. */
@@ -252,8 +265,9 @@ public final class BeautyRenderer {
 
     /**
      * Like {@link #setSyncedFaces(FaceFrame)}, with how much the landmarks can be trusted (0-1):
-     * effects fade quickly toward it (and back in at the usual rate); 0 with no faces means
-     * the face is known to be gone and effects disappear within two frames.
+     * the landmark-exact effects fade quickly toward it (and back in at the usual rate), skin
+     * effects stay; 0 with no faces means the face is known to be gone and all effects
+     * disappear within two frames.
      */
     void setSyncedFaces(FaceFrame frame, float confidence) {
         syncedFaces = frame;
@@ -532,10 +546,16 @@ public final class BeautyRenderer {
     }
 
     private void updateFaces(long now) {
+        updatePresence(now);
+        precise = presence * trust;
+    }
+
+    private void updatePresence(long now) {
         FaceFrame fixed = fixedFaces;
         if (fixed != null) {
             faces = fixed.faces;
             presence = 1f;
+            trust = 1f;
             return;
         }
         float dt = lastFrameNs == 0 ? 0f : Math.min(0.1f, (now - lastFrameNs) / 1e9f);
@@ -545,14 +565,16 @@ public final class BeautyRenderer {
             float c = syncedConfidence;
             if (s.faces.length > 0) {
                 faces = s.faces;
-                if (presence > c) presence = Math.max(c, presence - dt / FADE_DOWN_S);
-                else presence = Math.min(c, presence + dt / FADE_IN_S);
+                presence = Math.min(1f, presence + dt / FADE_IN_S);
+                if (trust > c) trust = Math.max(c, trust - dt / FADE_DOWN_S);
+                else trust = Math.min(c, trust + dt / FADE_IN_S);
             } else {
                 presence = Math.max(0f, presence - dt / (c <= 0f ? FADE_DOWN_S : FADE_OUT_S));
                 if (presence == 0f) faces = FaceFrame.EMPTY.faces;
             }
             return;
         }
+        trust = 1f;
         FaceFrame f = tracker != null ? tracker.getLatest() : FaceFrame.EMPTY;
         // Landmarks older than this no longer match the image; fade out rather than mis-draw.
         boolean fresh = now - f.timestampNs < STALE_NS;
@@ -596,10 +618,10 @@ public final class BeautyRenderer {
         maxFaceWidthPx = 0f;
         if (presence <= 0f) return;
 
-        float eye = clamp01(p.eyeEnlarge) * presence;
-        float slim = clamp01(p.faceSlim) * presence;
-        float chin = clamp01(p.chinSlim) * presence;
-        float nose = clamp01(p.noseSlim) * presence;
+        float eye = clamp01(p.eyeEnlarge) * precise;
+        float slim = clamp01(p.faceSlim) * precise;
+        float chin = clamp01(p.chinSlim) * precise;
+        float nose = clamp01(p.noseSlim) * precise;
 
         for (float[] lm : faces) {
             if (bodyCount >= MAX_FACES) break;
@@ -735,7 +757,7 @@ public final class BeautyRenderer {
     /** Small face, cheekbones, chin length, forehead, nose length, mouth size, eye distance. */
     private void addReshapeOps(BeautyParams p, float[] lm, float faceW, float faceH, float chinX, float chinY,
                                float upX, float upY, float axX, float axY, int w, int h) {
-        float pr = presence;
+        float pr = precise;
         float small = clamp01(p.faceSmall) * pr;
         if (small > 0f) {
             // Shrink everything inside a big soft circle around the face centre.
@@ -833,7 +855,7 @@ public final class BeautyRenderer {
             iris[i] = cx;
             iris[i + 1] = cy;
             iris[i + 2] = r / 4f;
-            iris[i + 3] = presence * openFade;
+            iris[i + 3] = precise * openFade;
             irisCount++;
         }
     }
@@ -903,7 +925,7 @@ public final class BeautyRenderer {
 
     /** Builds the feathered region polygons for one face (mask space = upright uv). */
     private void buildMasks(float[] lm, float upX, float upY, int w, int h) {
-        float pr = presence;
+        float pr = precise;
 
         // Skin: the face oval, with the forehead pushed up toward the hairline (the mesh stops
         // mid-forehead; without this smoothing/whitening ends in a visible line).
@@ -927,12 +949,14 @@ public final class BeautyRenderer {
                 pts[2 * i + 1] = cy + dy * s;
             }
         }
-        beginCmd(MODE_ADD, pr, 0f, 0f, 0f);
+        beginCmd(MODE_ADD, presence, 0f, 0f, 0f);
         emitPolygon(pts, n, 0.97f, 0.1f);
         endCmd();
 
         // Holes in skin: eyes (tight, so no unwhitened ring shows around them), brows, lips.
-        beginCmd(MODE_CUT, 1f, 0f, 0f, 0f);
+        // With untrusted landmarks they would sit off the features as unsmoothed patches, so
+        // they fade with trust (the features then get the skin treatment for those frames).
+        beginCmd(MODE_CUT, trust, 0f, 0f, 0f);
         emitPolygon(pts, gather(lm, FaceRegions.RIGHT_EYE, pts), 1.1f, 0.15f);
         emitPolygon(pts, gather(lm, FaceRegions.LEFT_EYE, pts), 1.1f, 0.15f);
         emitPolygon(pts, gather(lm, FaceRegions.LIPS_OUTER, pts), 1.08f, 0.12f);
@@ -1270,7 +1294,7 @@ public final class BeautyRenderer {
             drawComposite(texture, target, v, m, inW, inH, p, out);
             if (art) {
                 // Stills (no live source) pre-run the particles so the one frame shows them.
-                stickers.draw(spec, faces, presence, opA, opB, opCount, inW, inH, out, 0, 0, now, low, !asyncLut);
+                stickers.draw(spec, faces, precise, opA, opB, opCount, inW, inH, out, 0, 0, now, low, !asyncLut);
             }
             if (debugLandmarks && presence > 0f) overlay.draw(faces, inW, inH, out, 0, 0);
             return;
@@ -1463,7 +1487,7 @@ public final class BeautyRenderer {
      * resolution is enough on every tier.
      */
     private boolean drawMakeup(BeautyParams p, int inW, int inH) {
-        if (!p.hasMakeup() || presence <= 0f || faces.length == 0) return false;
+        if (!p.hasMakeup() || precise <= 0f || faces.length == 0) return false;
         if (makeupTex == 0) makeupTex = GlUtil.createMipmappedTexture(MakeupTexture.create(), MakeupTexture.SIZE);
         return drawMeshMap(makeupTex, makeup, Math.max(16, inW / 2), Math.max(16, inH / 2));
     }
@@ -1474,14 +1498,14 @@ public final class BeautyRenderer {
      * tier). Its own map because the makeup and region maps use all four channels.
      */
     private boolean drawBrows(BeautyParams p, int inW, int inH) {
-        if (!p.hasBrows() || presence <= 0f || faces.length == 0) return false;
+        if (!p.hasBrows() || precise <= 0f || faces.length == 0) return false;
         if (browTex == 0) browTex = GlUtil.createMipmappedTexture(BrowTexture.create(), BrowTexture.SIZE);
         return drawMeshMap(browTex, browMap, Math.max(16, inW / 2), Math.max(16, inH / 2));
     }
 
     /** Retouch regions (under-eye, eye openings, highlight, folds) on the tracked mesh. */
     private boolean drawRegions(BeautyParams p, int inW, int inH) {
-        if (!p.hasRegions() || presence <= 0f || faces.length == 0) return false;
+        if (!p.hasRegions() || precise <= 0f || faces.length == 0) return false;
         if (regionTex == 0) regionTex = GlUtil.createMipmappedTexture(RegionTexture.create(), RegionTexture.SIZE);
         // Eye openings clip the lenses: keep them sharp except on low-tier devices.
         int div = config.tier == BeautyConfig.Tier.LOW ? 2 : 1;
@@ -1507,7 +1531,7 @@ public final class BeautyRenderer {
         makeupProg.use();
         bindTexture(0, GLES20.GL_TEXTURE_2D, texture);
         makeupProg.set1i("uTex", 0);
-        makeupProg.set1f("uFade", presence);
+        makeupProg.set1f("uFade", precise);
         GLES20.glEnable(GLES20.GL_CULL_FACE);
         GLES20.glCullFace(GLES20.GL_BACK);
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, meshIbo);
