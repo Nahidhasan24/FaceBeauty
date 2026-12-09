@@ -93,11 +93,18 @@ class VideoLiveActivity : ComponentActivity() {
      * script mode also appended to files/live/stats.txt (vivo hides release builds' logcat).
      */
     private var statsFile: File? = null
+    private var truthFile: File? = null
     private val statsLogger = object : Runnable {
         override fun run() {
             val line = "FacePerf: $lookName | ${glView.stats}"
             Log.i("FacePerf", line.substringAfter(": "))
             statsFile?.appendText(line + "\n")
+            // --ez truth true: per-frame landmark error against an independent detection.
+            truthFile?.let { f ->
+                val rows = glView.takeTruthRows()
+                if (rows.isNotEmpty()) f.appendText(rows.lineSequence().filter { it.isNotBlank() }
+                    .joinToString("") { "$lookName,$it\n" })
+            }
             main.postDelayed(this, 1000)
         }
     }
@@ -128,6 +135,7 @@ class VideoLiveActivity : ComponentActivity() {
                 simulatedDetectionMs = intent.getIntExtra("simDetectMs", simulatedDetectionMs)
             }
             setMirror(false) // a video is not a selfie preview
+            if (intent.getBooleanExtra("truth", false)) setTruthProbe(true)
         }
         panel = BeautyPanelView(this) // live mode
         intent.getStringExtra("params")?.let { panel.setParams(BeautyParams.fromJson(it)) }
@@ -252,6 +260,9 @@ class VideoLiveActivity : ComponentActivity() {
         val outDir = File(getExternalFilesDir(null), "live").apply { mkdirs() }
         val report = File(outDir, "report.txt").apply { writeText("") }
         statsFile = File(outDir, "stats.txt").apply { writeText("") }
+        if (intent.getBooleanExtra("truth", false)) {
+            truthFile = File(outDir, "truth.csv").apply { writeText("look," + BeautyGLView.truthHeader() + "\n") }
+        }
         fun log(line: String) {
             Log.i(TAG, line)
             report.appendText(line + "\n")

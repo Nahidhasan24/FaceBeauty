@@ -78,6 +78,8 @@ public class BeautyGLView extends GLSurfaceView {
      */
     private final Runnable pollTracker = this::pollTrackerNow;
     private volatile boolean debugLandmarks;
+    private volatile boolean truthWanted;
+    private volatile TruthProbe truthProbe;
     private final Runnable queuePoll = () -> queueEvent(pollTracker);
     private volatile String stats = "";
     private int inputFrames;
@@ -140,6 +142,31 @@ public class BeautyGLView extends GLSurfaceView {
 
     public void setScaleType(BeautyRenderer.ScaleType type) {
         scaleType = type;
+    }
+
+    /**
+     * Testing only (slow: a full-resolution readback and a second landmark model): every other
+     * drawn frame, compares the landmarks the effects used with an independent detection of that
+     * same frame, per region (lips, brows, eyes, outline). Read the results with
+     * {@link #takeTruthRows()}. Call before the view's surface is created.
+     */
+    public void setTruthProbe(boolean on) {
+        truthWanted = on;
+    }
+
+    /**
+     * CSV rows measured since the last call, one per probed frame: {@code ts_ms, iod_px,
+     * speed_iod_s, lips, brows, eyes, oval} (mean landmark error as a share of the inter-ocular
+     * distance) then the same errors in px. Empty when the probe is off.
+     */
+    public String takeTruthRows() {
+        TruthProbe p = truthProbe;
+        return p != null ? p.takeRows() : "";
+    }
+
+    /** Header line for {@link #takeTruthRows()}. */
+    public static String truthHeader() {
+        return TruthProbe.HEADER;
     }
 
     /** Frames the live preview currently runs behind the camera (0 before the first frame). */
@@ -228,6 +255,9 @@ public class BeautyGLView extends GLSurfaceView {
         FaceTracker t = tracker;
         if (t != null) t.close();
         tracker = null;
+        TruthProbe tp = truthProbe;
+        truthProbe = null;
+        if (tp != null) queueEvent(tp::release);
     }
 
     @Override
@@ -287,6 +317,16 @@ public class BeautyGLView extends GLSurfaceView {
             r.setParams(params);
             r.setFlowTracking(config.flowTracking);
             r.setDebugLandmarks(debugLandmarks);
+            if (truthWanted) {
+                if (truthProbe == null) {
+                    try {
+                        truthProbe = new TruthProbe(getContext(), config, 2);
+                    } catch (java.io.IOException e) {
+                        android.util.Log.w("FaceBeauty", "truth probe unavailable", e);
+                    }
+                }
+                r.setTruthProbe(truthProbe);
+            }
             r.init();
             renderer = r;
             // A new context means the old external texture is gone; the producer must re-request.

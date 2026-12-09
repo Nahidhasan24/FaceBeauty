@@ -68,6 +68,7 @@ public final class SyncedBeautyRenderer {
     private long fedArrivalNs;
     private final PreviewPacer pacer;
     private final AlignmentProbe probe = new AlignmentProbe();
+    private volatile TruthProbe truth;
     /** Flow tracking for the live preview (see {@link #setFlowTracking}). */
     private boolean flowWanted;
     private boolean flowActive;
@@ -138,6 +139,11 @@ public final class SyncedBeautyRenderer {
      */
     public void setDebugLandmarks(boolean on) {
         renderer.debugLandmarks = on;
+    }
+
+    /** Testing only: measure every drawn frame's landmarks against an independent detection. */
+    void setTruthProbe(TruthProbe probe) {
+        truth = probe;
     }
 
     /**
@@ -416,6 +422,8 @@ public final class SyncedBeautyRenderer {
     private void renderSlot(int slot, FaceFrame faces, BeautyRenderer.Target target, Output out) {
         renderer.setSyncedFaces(faces);
         renderer.render(slots[slot].texture, false, identity, width, height, target);
+        TruthProbe tp = truth;
+        if (tp != null) tp.onDrawn(slots[slot].framebuffer, width, height, slotTs[slot], faces);
         out.onFrameRendered(slotTs[slot]);
     }
 
