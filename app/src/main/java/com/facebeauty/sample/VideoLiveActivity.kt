@@ -97,7 +97,9 @@ class VideoLiveActivity : ComponentActivity() {
 
         glView = BeautyGLView(this).apply {
             // Tuning overrides for measurements: --ei previewDelayMs, --ez gpu, --ei detectionSize, --ef stillDriftPx,
-            // --ei detectionHintMs, --ei renderHintMs (0 = no performance hint).
+            // --ei detectionHintMs, --ei renderHintMs (0 = no performance hint), --ez flow (optical-flow
+            // tracking, 1 frame behind; false = the delayed preview), --ei simDetectMs (testing: every
+            // detection takes at least this long, e.g. 55-100 on an emulator to act like a budget phone).
             config = BeautyConfig.forDevice(this@VideoLiveActivity).apply {
                 maxPreviewDelayMs = intent.getIntExtra("previewDelayMs", maxPreviewDelayMs)
                 useGpuDelegate = intent.getBooleanExtra("gpu", useGpuDelegate)
@@ -105,6 +107,8 @@ class VideoLiveActivity : ComponentActivity() {
                 stillFaceDriftPx = intent.getFloatExtra("stillDriftPx", stillFaceDriftPx)
                 detectionHintMs = intent.getIntExtra("detectionHintMs", detectionHintMs)
                 renderHintMs = intent.getIntExtra("renderHintMs", renderHintMs)
+                flowTracking = intent.getBooleanExtra("flow", flowTracking)
+                simulatedDetectionMs = intent.getIntExtra("simDetectMs", simulatedDetectionMs)
             }
             setMirror(false) // a video is not a selfie preview
         }

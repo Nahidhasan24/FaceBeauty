@@ -83,7 +83,8 @@ public final class FaceTracker implements Closeable {
 
     /**
      * One-Euro jitter filter tuning. Lower {@code minCutoff} = steadier at rest but laggier;
-     * higher {@code beta} = less lag while moving. Applies to faces that appear afterwards.
+     * higher {@code beta} = less lag while moving; {@code minCutoff} 0 turns the filter off.
+     * Applies to faces that appear afterwards.
      */
     public void setSmoothing(float minCutoff, float beta) {
         setSmoothing(minCutoff, beta, LandmarkSmoother.DEFAULT_D_CUTOFF);
@@ -112,7 +113,8 @@ public final class FaceTracker implements Closeable {
      */
     public boolean submit(ByteBuffer rgba, int width, int height, long timeNs) {
         if (!isReady() || !busy.compareAndSet(false, true)) return false;
-        handler.post(() -> process(rgba, width, height, timeNs));
+        long fedNs = SystemClock.elapsedRealtimeNanos();
+        handler.post(() -> process(rgba, width, height, timeNs, fedNs));
         return true;
     }
 
@@ -130,7 +132,7 @@ public final class FaceTracker implements Closeable {
         return error;
     }
 
-    private void process(ByteBuffer rgba, int width, int height, long timeNs) {
+    private void process(ByteBuffer rgba, int width, int height, long timeNs, long fedNs) {
         FaceFrame result = null;
         try {
             LandmarkDetector det = detector;
@@ -148,7 +150,11 @@ public final class FaceTracker implements Closeable {
             long t0 = SystemClock.elapsedRealtimeNanos();
             float[][] raw = det.detect(bitmap, ts);
             long took = SystemClock.elapsedRealtimeNanos() - t0;
-            detectMs = took / 1e6f;
+            // Testing only: make the model as slow as a budget phone's (see BeautyConfig).
+            long simulated = config.simulatedDetectionMs * 1_000_000L;
+            long waitNs = simulated - (SystemClock.elapsedRealtimeNanos() - fedNs);
+            if (simulated > 0 && waitNs > 0) SystemClock.sleep((waitNs + 999_999L) / 1_000_000L);
+            detectMs = (simulated > 0 ? Math.max(took, SystemClock.elapsedRealtimeNanos() - t0) : took) / 1e6f;
             // MediaPipe starts its worker threads lazily: by the third run they all exist.
             if (++runs == 3) startHint();
             if (hint != null) hint.report(took);

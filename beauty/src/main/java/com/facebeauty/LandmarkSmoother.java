@@ -9,6 +9,8 @@ final class LandmarkSmoother {
     static final float DEFAULT_MIN_CUTOFF = 1.2f;
     static final float DEFAULT_BETA = 12f;
     static final float DEFAULT_D_CUTOFF = 1.0f;
+    /** As {@code minCutoff}: no smoothing (landmarks pass through; speed is still estimated). */
+    static final float OFF = 0f;
 
     private final float minCutoff;
     private final float beta;
@@ -44,7 +46,7 @@ final class LandmarkSmoother {
         for (int i = 0; i < in.length; i++) {
             float d = (in[i] - x[i]) / dt;
             dx[i] += ad * (d - dx[i]);
-            float a = alpha(minCutoff + beta * Math.abs(dx[i]), dt);
+            float a = minCutoff <= 0f ? 1f : alpha(minCutoff + beta * Math.abs(dx[i]), dt);
             x[i] += a * (in[i] - x[i]);
             out[i] = x[i];
         }
