@@ -216,11 +216,14 @@ final class Shaders {
             + "uniform vec2 uSize;\n"
             + "uniform float uSmoothMix;\n"
             + "uniform float uEps;\n"
+            + "uniform float uGrain;\n"       // fine skin texture put back after smoothing
+            + "uniform vec4 uWide;\n"         // wider smoothing base: low-res step (xy), amount (z)
             + "uniform float uSharpen;\n"
-            + "uniform float uWhiteMix;\n"
-            + "uniform float uWhiteAll;\n"   // 0 = skin only, 1 = whole frame
-            + "uniform float uWhiteBm1;\n"
-            + "uniform float uWhiteInvLog;\n"
+            + "uniform float uFaceClarity;\n" // eyes, brows, lips, hair: crisper as the skin gets smoother
+            + "uniform float uWhiteLift;\n"   // lightness lift (mid-tones; blacks stay deep)
+            + "uniform float uWhitePink;\n"   // skin colour toward a clean pink-white
+            + "uniform float uWhiteAll;\n"   // 0 = skin only, 1 = whole frame (the lift)
+            + "uniform float uGlow;\n"        // soft glow on the skin's highlights
             + "uniform float uRosy;\n"
             + "uniform float uTan;\n"
             + "uniform vec4 uImage;\n"      // brightness, contrast, saturation, warmth (-1..1)
@@ -323,6 +326,8 @@ final class Shaders {
             + "    vec2 l = vec2(dot(d, ax), dot(d, vec2(-ax.y, ax.x))) * uBodyB[i].xy;\n"
             + "    body = max(body, (1.0 - smoothstep(0.7, 1.0, length(l))) * uBodyB[i].z);\n"
             + "  }\n"
+            // Head and neck, before the skin test: where face clarity may go (eyes, brows, hair).
+            + "  float near = body;\n"
             // The skin classifier only matters on/around faces; the background skips it.
             + "  float sp = (m.r > 0.0 || body * uBodySkin > 0.0) ? skinProb(src) : 0.0;\n"
             + "  body *= sp * uBodySkin;\n"
@@ -391,8 +396,13 @@ final class Shaders {
             + "  float tone = max(skin, m.b * 0.7);\n"
             + "  vec3 c = src;\n"
             + "  float eye = m.b * uEyeBright;\n"
-            + "  float w = uSharpen * (1.0 - 0.85 * skin) + eye * 0.6;\n"
-            + "  float sk = max(faceSkin, body * 0.5) * uSmoothMix;\n"
+            // Face clarity: the features (not skin) around each face get local contrast against the
+            // blurred mean (no extra texture reads); the eyes also get the fine unsharp mask.
+            + "  float fc = uFaceClarity * near * (1.0 - skin);\n"
+            + "  float w = uSharpen * (1.0 - 0.85 * skin) + (eye + fc * m.b) * 0.9;\n"
+            // Smoothing trusts the face mask more than the colour classifier: hazy or grey video
+            // (low skin probability) still gets even skin; edges are kept by the guided filter.
+            + "  float sk = max(m.r * mix(0.4, 1.0, sp), body * 0.5) * uSmoothMix;\n"
             // 4-neighbour average: feeds both sharpening and the skin-texture restore below.
             + "  vec3 nb = src;\n"
             + "  if (w > 0.001 || sk > 0.001) {\n"
@@ -407,9 +417,19 @@ final class Shaders {
             + "  if (sk > 0.001) {\n"
             + "    float dv = texture2D(uDev, vUv).r * 0.25;\n"
             + "    dv *= dv;\n"
-            + "    vec3 sm = mean + (dv / (dv + uEps)) * (src - mean);\n"
+            // Wider base: four diagonal taps of the low-res mean one blur radius out even out tone
+            // patches a little bigger than the blur, not only fine texture. Where they disagree with
+            // the mean (hairline, jaw, nostrils) the narrow mean stays, so nothing bleeds in.
+            + "    vec3 base = mean;\n"
+            + "    if (uWide.z > 0.0) {\n"
+            + "      vec2 d2 = vec2(uWide.x, -uWide.y);\n"
+            + "      vec3 wide = (texture2D(uMean, vUv + uWide.xy).rgb + texture2D(uMean, vUv - uWide.xy).rgb\n"
+            + "          + texture2D(uMean, vUv + d2).rgb + texture2D(uMean, vUv - d2).rgb) * 0.25;\n"
+            + "      base = mix(mean, wide, uWide.z * (1.0 - smoothstep(0.02, 0.06, abs(luma(wide) - luma(mean)))));\n"
+            + "    }\n"
+            + "    vec3 sm = base + (dv / (dv + uEps)) * (src - base);\n"
             + "    c = mix(src, sm, sk);\n"
-            + "    c += clamp(src - nb, -0.035, 0.035) * (sk * 0.45);\n"
+            + "    c += clamp(src - nb, -0.035, 0.035) * (sk * uGrain);\n"
             + "  }\n"
             // Retouch regions drawn on the face mesh.
             + "  vec4 rg = vec4(0.0);\n"
@@ -432,18 +452,54 @@ final class Shaders {
             + "  if (w > 0.001) {\n"
             + "    c += (src - nb) * (w * 2.0) + (src - mean) * (w * 0.25 * (1.0 - skin));\n"
             + "  }\n"
+            + "  c += clamp(src - mean, -0.12, 0.12) * (fc * 0.7);\n"
             + "  c = mix(c, c * 1.07 + 0.015, eye);\n"
-            // 3. Whitening: a log curve on lightness lifts shadows/mids more than highlights (no
-            // clipping). Lifting lightness while keeping hue and chroma stops warm/brown skin
-            // from turning grey or ashy; a little of the per-channel curve adds a soft glow.
-            + "  float wt = max(tone, uWhiteAll) * uWhiteMix;\n"
+            // 3. Whitening. Lightness: a lift that peaks in the mid-tones and fades toward black and
+            // white, so the face brightens while hair, eyes and shadows stay deep (no haze, no
+            // clipping). Skin colour: its chroma moves toward a clean pink-white (less yellow, a
+            // little pink on grey or sallow skin), within a band that keeps brown skin's own
+            // richness (the darker the skin, the more of its own hue and chroma it keeps).
+            // Pixels clearly darker than their surroundings (brow and lash hairs, nostrils, strands)
+            // are features, not skin, even where their colour is skin-like.
+            + "  float mlum = luma(mean);\n"
+            + "  float feat = -1.0;\n"
+            + "  float wt = max(tone, uWhiteAll) * uWhiteLift;\n"
             + "  if (wt > 0.001) {\n"
-            + "    float l0 = luma(c);\n"
-            + "    float l1 = log(max(l0, 0.0) * uWhiteBm1 + 1.0) * uWhiteInvLog;\n"
-            + "    vec3 glow = log(max(c, 0.0) * uWhiteBm1 + 1.0) * uWhiteInvLog;\n"
-            + "    vec3 wc = mix(setLum(c, l1), glow, 0.3);\n"
-            + "    c = mix(c, wc, wt);\n"
+            + "    float l0 = clamp(luma(c), 0.0, 1.0);\n"
+            + "    float lift = wt * (1.0 - l0) * (1.0 - 0.6 * smoothstep(0.65, 1.0, l0));\n"
+            // On skin the lift reaches further into the shadows (sqrt), so shaded or darker skin
+            // and under-eye circles brighten with the rest of the face instead of standing out.
+            // Chroma grows with the lift there too (half of the lightness ratio), so lifted skin
+            // keeps its saturation: no ashy grey on brown skin. Everything else (hair, background)
+            // just gets the mid-tone lift.
+            + "    float ss = skin * sp;\n"
+            + "    feat = smoothstep(0.12, 0.3, (mlum - l0) / max(mlum, 0.04));\n"
+            + "    ss *= 1.0 - feat;\n"
+            + "    float l1 = l0 + lift * mix(l0, sqrt(l0) * 0.8, ss);\n"
+            + "    float k = mix(1.0, min(sqrt(l1 / max(l0, 0.02)), 1.3), ss);\n"
+            + "    c += (c - l0) * (k - 1.0) + (l1 - l0);\n"
             + "  }\n"
+            + "  float wp = tone * uWhitePink;\n"
+            + "  if (wp > 0.001) {\n"
+            + "    if (feat < 0.0) feat = smoothstep(0.12, 0.3, (mlum - luma(c)) / max(mlum, 0.04));\n"
+            + "    wp *= 1.0 - feat;\n"
+            + "  }\n"
+            + "  if (wp > 0.001) {\n"
+            + "    float y = luma(c);\n"
+            + "    vec2 q = chroma(c);\n"
+            + "    float cm = length(q);\n"
+            + "    float lt = smoothstep(0.35, 0.7, y);\n"
+            + "    vec2 pink = vec2(-0.444, 0.896);\n"
+            + "    vec2 dir = normalize(mix(cm > 0.002 ? q / cm : pink, pink, lt));\n"
+            // Grey or sallow skin (little chroma) is pulled harder: that is where pink-white shows.
+            + "    float pull = min(1.0, wp * (2.0 - smoothstep(0.03, 0.06, cm)));\n"
+            + "    q = mix(q, dir * clamp(cm, 0.055, mix(0.14, 0.085, lt)), pull);\n"
+            + "    c = vec3(y + 1.402 * q.y, y - 0.344136 * q.x - 0.714136 * q.y, y + 1.772 * q.x);\n"
+            + "  }\n"
+            // Glow: the skin's highlights (forehead, nose, cheekbones; from the blurred mean, so
+            // soft) bloom toward a faint pink white, the dewy look of live-streaming beauty.
+            + "  float gw = tone * uGlow;\n"
+            + "  if (gw > 0.001) c += (vec3(1.0, 0.96, 0.97) - c) * (gw * smoothstep(0.4, 0.85, mlum));\n"
             + "  c = mix(c, c * vec3(1.03, 0.95, 0.97) + vec3(0.025, 0.0, 0.01), tone * uRosy);\n"
             // Skin tone (golden, peach, porcelain...) on skin only.
             + "  if (uSkinTint.a > 0.0 && tone > 0.001) {\n"

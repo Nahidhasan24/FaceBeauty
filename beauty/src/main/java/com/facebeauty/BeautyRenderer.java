@@ -142,6 +142,9 @@ public final class BeautyRenderer {
     private float presence;
     private long lastFrameNs;
     private float maxFaceWidthPx;
+    /** Blur spread of this frame's statistics pass (low-res px), for the wider smoothing base. */
+    private float statSpread = 1f;
+    private final float[] look = new float[LOOK_SIZE];
 
     // Per-frame uniforms.
     private final float[] opA = new float[MAX_OPS * 4];
@@ -357,6 +360,7 @@ public final class BeautyRenderer {
 
         float spread = maxFaceWidthPx > 0f
                 ? clamp(0.03f * maxFaceWidthPx / config.processDownscale / 3.23f, 0.7f, 4f) : 1f;
+        statSpread = spread;
         if (timer != null) timer.mark("stats");
         drawStatistics(texture, target, v, texMatrix, spread, p.smoothing > 0f);
         if (timer != null) timer.mark("output");
@@ -1262,16 +1266,19 @@ public final class BeautyRenderer {
         prog.set2f("uInStepY", m[4] / inH, m[5] / inH);
         prog.set2f("uSize", inW, inH);
 
-        float smooth = clamp01(p.smoothing);
-        prog.set1f("uSmoothMix", Math.min(1f, smooth * 1.6f) * 0.95f);
-        prog.set1f("uEps", 0.0004f + 0.006f * smooth * smooth);
+        float[] lk = skinLook(p, look);
+        prog.set1f("uSmoothMix", lk[LOOK_SMOOTH_MIX]);
+        prog.set1f("uEps", lk[LOOK_EPS]);
+        prog.set1f("uGrain", lk[LOOK_GRAIN]);
+        // Wider base taps: 1.5 blur spreads out on the low-res mean (its texel = 1 / mean size).
+        prog.set4f("uWide", 1.5f * statSpread / mean.width, 1.5f * statSpread / mean.height,
+                lk[LOOK_WIDE], 0f);
         prog.set1f("uSharpen", clamp01(p.sharpen));
-        float white = clamp01(p.whitening);
-        float bm1 = 2f + 6f * white;
-        prog.set1f("uWhiteMix", Math.min(1f, white * 1.5f));
+        prog.set1f("uFaceClarity", lk[LOOK_CLARITY]);
+        prog.set1f("uWhiteLift", lk[LOOK_LIFT]);
+        prog.set1f("uWhitePink", lk[LOOK_PINK]);
         prog.set1f("uWhiteAll", clamp01(p.whiteningOverall));
-        prog.set1f("uWhiteBm1", bm1);
-        prog.set1f("uWhiteInvLog", (float) (1.0 / Math.log(1.0 + bm1)));
+        prog.set1f("uGlow", lk[LOOK_GLOW]);
         prog.set1f("uRosy", clamp01(p.rosy));
         prog.set1f("uTan", clamp01(p.tan));
         prog.set4f("uImage", clamp11(p.brightness), clamp11(p.contrast), clamp11(p.saturation),
@@ -1335,6 +1342,36 @@ public final class BeautyRenderer {
         }
         for (int i = 7; i >= 1; i--) bindTexture(i, GLES20.GL_TEXTURE_2D, 0);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+    }
+
+    static final int LOOK_SMOOTH_MIX = 0;
+    static final int LOOK_EPS = 1;
+    static final int LOOK_GRAIN = 2;
+    static final int LOOK_WIDE = 3;
+    static final int LOOK_CLARITY = 4;
+    static final int LOOK_LIFT = 5;
+    static final int LOOK_PINK = 6;
+    static final int LOOK_GLOW = 7;
+    static final int LOOK_SIZE = 8;
+
+    /**
+     * Skin look uniforms from the params (pure; unit-tested). Smoothing: blend toward the guided
+     * filter (full from about 0.55 up), its edge threshold, the fine texture put back, the wider
+     * base, and the clarity the features (eyes, brows, lips, hair) get so a smoother skin keeps a
+     * crisp face. Whitening: the mid-tone lift, the pull toward pink-white, the highlight glow.
+     */
+    static float[] skinLook(BeautyParams p, float[] out) {
+        float smooth = clamp01(p.smoothing);
+        float white = clamp01(p.whitening);
+        out[LOOK_SMOOTH_MIX] = Math.min(1f, smooth * 1.8f);
+        out[LOOK_EPS] = 0.0005f + 0.012f * smooth * smooth;
+        out[LOOK_GRAIN] = 0.45f - 0.25f * smooth;
+        out[LOOK_WIDE] = Math.min(1f, smooth * 1.5f);
+        out[LOOK_CLARITY] = 0.5f * smooth;
+        out[LOOK_LIFT] = 0.7f * white;
+        out[LOOK_PINK] = Math.min(0.5f, 1.6f * white);
+        out[LOOK_GLOW] = 0.5f * white;
+        return out;
     }
 
     private static void setColor(GlProgram prog, String name, int color, float amount) {
