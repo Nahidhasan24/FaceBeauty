@@ -108,6 +108,17 @@ public final class BeautyRenderer {
     private final Fbo dev = new Fbo();
     private final Fbo mask = new Fbo();
     private final Fbo detect = new Fbo();
+    /**
+     * Lip memory ({@link Shaders#LIP_MEMORY_FS}), ping-pong: one texel per face. Needs a ninth
+     * fragment texture unit (most GLES3 GPUs have 16); without it lips behave as before.
+     */
+    private final Fbo[] lipMem = {new Fbo(), new Fbo()};
+    private int lipMemCur;
+    private boolean lipMemStale = true;
+    private GlProgram lipMemProg;
+    private int lipMemUnits = -1;
+    private final float[] lipMemState = new float[MAX_FACES * 4];
+    private static final int LIP_MEM_UNIT = 8;
     private FloatBuffer quad;
     private int gridVbo;
     private int gridIbo;
@@ -348,6 +359,9 @@ public final class BeautyRenderer {
         maskProg = new GlProgram(Shaders.MASK_VS, Shaders.MASK_FS);
         makeupProg = new GlProgram(Shaders.MAKEUP_VS, Shaders.MAKEUP_FS);
         presentProg = new GlProgram(Shaders.PRESENT_VS, Shaders.PRESENT_FS);
+        lipMemProg = new GlProgram(Shaders.QUAD_VS, Shaders.LIP_MEMORY_FS);
+        lipMem[0].framebuffer = lipMem[1].framebuffer = 0;
+        lipMemStale = true;
         quad = GlUtil.floatBuffer(new float[]{0, 0, 1, 0, 0, 1, 1, 1});
         tmp.framebuffer = mean.framebuffer = dev.framebuffer = mask.framebuffer = detect.framebuffer = 0;
         makeup.framebuffer = 0;
@@ -410,6 +424,7 @@ public final class BeautyRenderer {
         statSpread = spread;
         if (timer != null) timer.mark("stats");
         drawStatistics(texture, target, v, texMatrix, spread, p.smoothing > 0f);
+        updateLipMemory(p);
         if (timer != null) timer.mark("output");
         drawOutput(texture, target, v, texMatrix, inW, inH, p, out, now);
         if (timer != null) timer.end();
@@ -1197,6 +1212,52 @@ public final class BeautyRenderer {
         blur(tmp.texture, 0f, sy);
     }
 
+    /** Whether this GPU has the extra texture unit the lip memory needs (GL thread). */
+    private boolean lipMemSupported() {
+        if (lipMemUnits < 0) {
+            int[] n = new int[2];
+            GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_IMAGE_UNITS, n, 0);
+            GLES20.glGetIntegerv(GLES20.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, n, 1);
+            lipMemUnits = Math.min(n[0], n[1]);
+        }
+        return lipMemUnits > LIP_MEM_UNIT;
+    }
+
+    /**
+     * One step of the lip memory (after the statistics pass, which it reads): while lipstick is
+     * on and a face is there. Any frame without it makes the memory start over, so it never
+     * carries one person's lips to the next face or across a cut.
+     */
+    private void updateLipMemory(BeautyParams p) {
+        if (!lipMemSupported()) return;
+        if (clamp01(p.lipstick) <= 0f || presence <= 0f || bodyCount == 0) {
+            lipMemStale = true;
+            return;
+        }
+        for (int i = 0; i < MAX_FACES; i++) {
+            lipMemState[4 * i] = i < bodyCount ? precise : 0f;
+            lipMemState[4 * i + 1] = lipMemStale || i >= bodyCount ? 1f : 0f;
+        }
+        Fbo src = lipMem[lipMemCur], dst = lipMem[lipMemCur ^ 1];
+        src.ensure(MAX_FACES, 1);
+        dst.ensure(MAX_FACES, 1);
+        dst.bind();
+        lipMemProg.use();
+        lipMemProg.setMat4("uTexMatrix", identity);
+        lipMemProg.set1f("uFlipY", 1f);
+        bindTexture(0, GLES20.GL_TEXTURE_2D, src.texture);
+        lipMemProg.set1i("uPrev", 0);
+        bindTexture(1, GLES20.GL_TEXTURE_2D, mean.texture);
+        lipMemProg.set1i("uMean", 1);
+        lipMemProg.set4fv("uMkFace[0]", mkFace, MAX_FACES);
+        lipMemProg.set4fv("uMkLip[0]", mkLip, MAX_FACES);
+        lipMemProg.set4fv("uMkSkin[0]", mkSkin, MAX_FACES);
+        lipMemProg.set4fv("uState[0]", lipMemState, MAX_FACES);
+        drawQuad();
+        lipMemCur ^= 1;
+        lipMemStale = false;
+    }
+
     private void blur(int texture, float sx, float sy) {
         blurProg.use();
         blurProg.setMat4("uTexMatrix", identity);
@@ -1336,7 +1397,9 @@ public final class BeautyRenderer {
         }
         GlProgram prog = program(compProg, v,
                 vertexTextures > 0 ? Shaders.COMPOSITE_VS : "#define NO_VTF\n" + Shaders.COMPOSITE_VS,
-                Shaders.COMPOSITE_FS);
+                lipMemSupported()
+                        ? "#define LIP_MEM\n#define LIP_MEM_RANGE " + Shaders.LIP_MEM_RANGE + "\n" + Shaders.COMPOSITE_FS
+                        : Shaders.COMPOSITE_FS);
         prog.use();
 
         setPlacement(prog, inW, inH, out);
@@ -1393,6 +1456,10 @@ public final class BeautyRenderer {
         prog.set4fv("uMkLip[0]", mkLip, bodyCount);
         prog.set4fv("uMkSkin[0]", mkSkin, bodyCount);
         prog.set4fv("uMkBrow[0]", mkBrow, bodyCount);
+        if (lipMemSupported()) {
+            bindTexture(LIP_MEM_UNIT, GLES20.GL_TEXTURE_2D, lipMemStale ? 0 : lipMem[lipMemCur].texture);
+            prog.set1i("uLipMem", LIP_MEM_UNIT);
+        }
         float blemish = clamp01(p.blemish);
         prog.set1f("uBlemish", maxFaceWidthPx > 0f ? blemish : 0f);
         // Spot-size ring: ~1 % of the face width, growing with strength so bigger spots go too.
@@ -1668,6 +1735,9 @@ public final class BeautyRenderer {
         maskProg.release();
         makeupProg.release();
         presentProg.release();
+        lipMemProg.release();
+        lipMem[0].release();
+        lipMem[1].release();
         overlay.release();
         makeup.release();
         regions.release();

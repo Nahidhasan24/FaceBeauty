@@ -115,6 +115,70 @@ final class Shaders {
      * vertical BLUR_FS pass finishes it). Stored x4 to use the 8-bit range well. This is the
      * "how much detail is here" signal the guided filter uses to keep edges.
      */
+    /** Range of the lip memory's stored chroma difference (each way), see {@link #LIP_MEMORY_FS}. */
+    static final float LIP_MEM_RANGE = 0.4f;
+
+    /**
+     * Lip memory, one texel per face (drawn into a MAX_BODY x 1 target, ping-pong with
+     * {@code uPrev}): rg = how this face's lips differ in chroma from the skin around the mouth,
+     * divided by the skin's luma (so it holds as the light dims), 0.5 = none; b = how much it can
+     * be trusted (0-1); a = how long the frame has disagreed with it (0-1). It learns only from
+     * frames where the lips clearly differ from the skin, so a hand over the mouth (lip and skin
+     * references alike) teaches it nothing; a lasting clear disagreement (another person, a new
+     * lipstick in the video) makes it start over after about four seconds.
+     */
+    static final String LIP_MEMORY_FS = FRAG_PRECISION
+            + "#define MAX_BODY " + MAX_BODY + "\n"
+            + "#define RANGE " + LIP_MEM_RANGE + "\n"
+            + "uniform sampler2D uMean;\n"
+            + "uniform sampler2D uPrev;\n"
+            + "uniform vec4 uMkFace[MAX_BODY];\n"
+            + "uniform vec4 uMkLip[MAX_BODY];\n"
+            + "uniform vec4 uMkSkin[MAX_BODY];\n"
+            + "uniform vec4 uState[MAX_BODY];\n" // x = learn weight (face there, landmarks trusted), y = 1: forget
+            + "varying vec2 vUv;\n"
+            + "const vec3 LUMA = vec3(0.299, 0.587, 0.114);\n"
+            + "vec2 chroma(vec3 c) { return vec2(dot(c, vec3(-0.168736, -0.331264, 0.5)), dot(c, vec3(0.5, -0.418688, -0.081312))); }\n"
+            + "void main() {\n"
+            + "  float fi = floor(vUv.x * float(MAX_BODY));\n"
+            + "  vec4 fa = uMkFace[0];\n"
+            + "  vec4 fl = uMkLip[0];\n"
+            + "  vec4 fs = uMkSkin[0];\n"
+            + "  vec4 st = uState[0];\n"
+            + "  for (int i = 1; i < MAX_BODY; i++) {\n"
+            + "    if (float(i) == fi) {\n"
+            + "      fa = uMkFace[i];\n"
+            + "      fl = uMkLip[i];\n"
+            + "      fs = uMkSkin[i];\n"
+            + "      st = uState[i];\n"
+            + "    }\n"
+            + "  }\n"
+            + "  vec4 prev = texture2D(uPrev, vUv);\n"
+            + "  if (st.y > 0.5) {\n"
+            + "    gl_FragColor = vec4(0.5, 0.5, 0.0, 0.0);\n"
+            + "    return;\n"
+            + "  }\n"
+            + "  vec3 lip = (texture2D(uMean, fl.xy).rgb + texture2D(uMean, fl.zw).rgb) * 0.5;\n"
+            + "  vec3 sk = (texture2D(uMean, fs.xy).rgb + texture2D(uMean, fs.zw).rgb + texture2D(uMean, fa.zw).rgb) / 3.0;\n"
+            + "  vec2 now = (chroma(lip) - chroma(sk)) / max(dot(sk, LUMA), 0.04);\n"
+            + "  vec2 dm = (prev.rg - 0.5) * (2.0 * RANGE);\n"
+            + "  float valid = prev.b;\n"
+            + "  float clear = smoothstep(0.03, 0.07, length(now)) * st.x;\n"
+            + "  float agree = 1.0 - smoothstep(0.04, 0.08, distance(now, dm));\n"
+            // Empty: learn fast. Known: follow slow changes (light) only while they agree.
+            + "  float k = clear * mix(0.3, 0.15 * agree, step(0.5, valid));\n"
+            + "  dm = mix(dm, now, k);\n"
+            + "  valid = min(1.0, valid + clear * 0.08);\n"
+            + "  float off = prev.a;\n"
+            + "  off = valid >= 0.5 ? clamp(off + clear * (1.0 - agree) / 128.0 - agree * clear / 32.0, 0.0, 1.0) : 0.0;\n"
+            + "  if (off >= 1.0) {\n"
+            + "    dm = vec2(0.0);\n"
+            + "    valid = 0.0;\n"
+            + "    off = 0.0;\n"
+            + "  }\n"
+            + "  gl_FragColor = vec4(clamp(dm / (2.0 * RANGE) + 0.5, 0.0, 1.0), valid, off);\n"
+            + "}\n";
+
     static final String DEV_FS = GAUSS
             + "uniform INPUT_SAMPLER uInput;\n"
             + "uniform sampler2D uMean;\n"
@@ -293,6 +357,9 @@ final class Shaders {
             + "uniform vec4 uMkLip[MAX_BODY];\n"  // uv of the upper / lower lip middles (colour refs)
             + "uniform vec4 uMkSkin[MAX_BODY];\n" // uv of the skin beside the mouth corners
             + "uniform vec4 uMkBrow[MAX_BODY];\n" // uv of the forehead skin above each brow
+            + "#ifdef LIP_MEM\n"
+            + "uniform sampler2D uLipMem;\n" // LIP_MEMORY_FS output: one texel per face
+            + "#endif\n"
             + "uniform vec4 uBlush;\n"  // rgb, amount
             + "uniform vec4 uShadow;\n"
             + "uniform vec4 uLiner;\n"
@@ -644,6 +711,7 @@ final class Shaders {
             + "    vec4 fl = uMkLip[0];\n"
             + "    vec4 fs = uMkSkin[0];\n"
             + "    float fb = uBodyB[0].x;\n"
+            + "    float fi = 0.0;\n"
             + "    for (int i = 1; i < MAX_BODY; i++) {\n"
             + "      if (i >= uBodyCount) break;\n"
             + "      if (distance(p, (uMkLip[i].xy + uMkLip[i].zw) * 0.5 * uSize) < distance(p, (fl.xy + fl.zw) * 0.5 * uSize)) {\n"
@@ -651,6 +719,7 @@ final class Shaders {
             + "        fl = uMkLip[i];\n"
             + "        fs = uMkSkin[i];\n"
             + "        fb = uBodyB[i].x;\n"
+            + "        fi = float(i);\n"
             + "      }\n"
             + "    }\n"
             + "    float l0 = luma(src);\n"
@@ -732,6 +801,21 @@ final class Shaders {
             + "      float lipL = max(luma(lipC), 0.04);\n"
             + "      float a = odds / (1.0 + odds) * smoothstep(0.35, 0.6, l0 / lipL) * uLip.a;\n"
             + "      a *= smoothstep(0.0, 0.03, m.g);\n"
+            // Occluders (a hand or a brush over the mouth): this frame's lip references then sit
+            // on the occluder, so the test above takes it for lip. The lip memory (LIP_MEMORY_FS)
+            // knows how this face's lips differ from its skin from frames where they showed; a
+            // pixel with skin-like colour where lip colour is expected (a finger) gets no colour.
+            + "#ifdef LIP_MEM\n"
+            + "      vec4 mem = texture2D(uLipMem, vec2((fi + 0.5) / float(MAX_BODY), 0.5));\n"
+            + "      vec2 dm = (mem.rg - 0.5) * (2.0 * LIP_MEM_RANGE);\n"
+            + "      float use = mem.b * smoothstep(0.03, 0.07, length(dm));\n"
+            + "      if (use > 0.0 && a > 0.002) {\n"
+            + "        vec3 sk = (texture2D(uMean, fs.xy).rgb + texture2D(uMean, fs.zw).rgb + texture2D(uMean, fa.zw).rgb) / 3.0;\n"
+            + "        vec2 sc = chroma(sk);\n"
+            + "        float tm = lipT(q, sc + dm * max(luma(sk), 0.04), sc);\n"
+            + "        a *= mix(1.0, smoothstep(0.15, 0.45, tm), use);\n"
+            + "      }\n"
+            + "#endif\n"
             // Tint, not paint: the lip's own lightness is scaled partway toward the colour's (so its
             // shading, lines and highlights all stay), and the hue becomes the colour's. Gloss
             // strengthens the lip's own highlights (brighter than the local mean).

@@ -220,8 +220,8 @@ public class BrowsAndBlemishTest {
 
     @Test
     public void compositeStaysWithinGles2Limits() {
-        // 8 texture units are all GLES2 guarantees.
-        String fs = Shaders.COMPOSITE_FS;
+        // 8 texture units are all GLES2 guarantees (the lip memory's ninth only with LIP_MEM).
+        String fs = LipMemoryTest.withoutLipMemory(Shaders.COMPOSITE_FS);
         int samplers = count(fs, "uniform sampler2D ") + count(fs, "uniform INPUT_SAMPLER ");
         assertTrue("samplers " + samplers, samplers <= 8);
         assertTrue(fs.contains("uniform sampler2D uBrows;"));
