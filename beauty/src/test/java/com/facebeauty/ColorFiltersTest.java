@@ -129,7 +129,9 @@ public class ColorFiltersTest {
         for (int i = 1; i < items.size(); i++) {
             assertEquals(ColorFilters.all().get(i - 1).id, items.get(i).id);
             assertTrue(items.get(i).isLook());
-            assertEquals(ColorFilters.DEFAULT_STRENGTH, items.get(i).defaultValue, 0f);
+            float def = items.get(i).id.equals(BeautyCatalog.LIVE_DEFAULT_FILTER)
+                    ? BeautyCatalog.LIVE_DEFAULT_FILTER_STRENGTH : ColorFilters.DEFAULT_STRENGTH;
+            assertEquals(def, items.get(i).defaultValue, 0f);
         }
     }
 
@@ -160,7 +162,8 @@ public class ColorFiltersTest {
         assertEquals(1f, p.whiteningOverall, 0f);
         assertEquals(0.35f * 0.60f, p.rosy, 1e-5f);
         assertTrue(BeautyCatalog.find(BeautyCatalog.LIVE_DEFAULT_FILTER).isSelectedLook(p));
-        assertEquals(ColorFilters.DEFAULT_STRENGTH, p.gradeStrength, 0f);
+        assertEquals(0.7f, p.gradeStrength, 0f);
+        assertEquals(BeautyCatalog.LIVE_DEFAULT_FILTER_STRENGTH, p.gradeStrength, 0f);
         assertEquals(0f, p.faceSlim, 0f);
         assertEquals(0f, p.eyeEnlarge, 0f);
     }

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+* Changed: a brighter, cleaner default look, closer to the live-streaming beauty SDKs. Measured on the same frames against a reference recording (HB Live), the old default was flat and hazy: whitening lifted the whole frame (hair and background as much as the face), skin stayed yellow-grey, and smoothing softened the eyes too.
+  * `whitening` is new: a mid-tone lift that keeps blacks deep (hair, eyes, shadows) and reaches further into shaded skin, skin chroma toward a clean pink-white within a band that keeps brown skin rich (no ashy grey, no orange), and a soft glow on the skin's highlights. Darker-than-surroundings features (brow hairs, nostrils) are left alone. Whiten 33 -> 100 now lifts skin L* by about 6 (was 8-14) and hair and background by 2-5 (was 8-15), like the reference.
+  * `smoothing` is stronger and wider (four extra taps of the low-res mean; edges kept), puts back a little pore texture, and gives the face's features (eyes, brows, lips, hair near the face) local clarity, so smoother skin comes with crisper eyes: eye detail at the live default is up 25-45 % where it used to drop 5-10 %.
+  * The live default filter is Pink 6 at 70 (was 40): `BeautyCatalog.LIVE_DEFAULT_FILTER_STRENGTH`. Other filters still start at 40.
+  * The skin uniforms come from one pure function, `BeautyRenderer.skinLook` (tested in `SkinLookTest`). Composite cost: about +10 % on a desktop GPU, no extra pass; not yet measured on a phone.
+
 ## 1.4.0
 
 * Faster: the `BeautyGLView` preview now runs at the camera's frame rate whatever the speed of the landmark model. Before, each frame waited for its own landmarks, so on a Helio G85 (model 55-100 ms) the preview ran at the model's rate, 11-20 fps with a moving face. Now one frame is drawn per camera frame, a constant few frames behind the camera (the measured landmark latency rounded up, at most `BeautyConfig.maxPreviewDelayMs`, new, 150 ms): frames the model saw get their own landmarks, the others interpolated or, if the next detection is late, extrapolated for at most 120 ms. Measured on the vivo Y17s with a talking-head video: 30 fps for every look (was 11-22), lip/eyelid points within 0.1-0.5 px median of the real landmarks (5-8 px at the 90th percentile). New `SyncedBeautyRenderer.drainPreview`, `pollTracker`, `getPreviewDelayFrames`, `getLandmarkLatencyMs`, `takeAlignmentStats`; `BeautyGLView.getStats()`.

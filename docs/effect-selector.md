@@ -34,10 +34,10 @@ Every slider is capped (the right-hand column), so even 100 stays natural and us
 * **Reshape**: Cheek thin, V face, Cheek small, Cheekbones, Eye enlarge, Chin, Forehead, Nose thin, Nose long, Mouth, Eye space, Brow lift
 * **Makeup**: the 11 [makeup looks](effects.md#makeup-looks) (Nude, Soft pink, Coral, Kajal, Doe eyes, Party, Smoky, Berry, Bridal, and Groomed and Sharp for men) as round swatches painted with the look's eye and lip colours. One look at a time; it goes on top of the Skin, Reshape and Filter settings. The slider is the look's strength (a first tap gives 80).
 * the first round button of Skin, Reshape and Makeup resets just that tab (on Makeup it removes the makeup); a pink dot marks effects that are on
-* **Filter**: Origin (no filter), then the 63 [`ColorFilters`](effects.md#live-filters) as square thumbnails. A filter starts at 40 the first time it is picked and remembers its strength after that.
+* **Filter**: Origin (no filter), then the 63 [`ColorFilters`](effects.md#live-filters) as square thumbnails. A filter starts at 40 the first time it is picked (Pink 6, the default, at 70) and remembers its strength after that.
 * **Image**: Brightness, Contrast, Saturation, Warmth over the whole frame ([Image](effects.md#image)), two-way sliders from −100 to 100 with 0 = off
 
-Every Skin and Reshape slider is capped like the simple panel's, so 100 stays natural (Tan 100 = `tan` 0.8). The starting look (and what Recover restores) is `BeautyCatalog.liveDefaults()`: Fine smooth 70, Whiten 30 (Overall), Ruddy 35, filter Pink 6 at 40. The panel opens with it; if the params were never changed, switching back to LIVE also applies it. The thumbnails are rendered off the main thread from a small painted portrait; `panel.setFilterPreview(bitmap)` uses your own image (a ~96 px square portrait works best).
+Every Skin and Reshape slider is capped like the simple panel's, so 100 stays natural (Tan 100 = `tan` 0.8). The starting look (and what Recover restores) is `BeautyCatalog.liveDefaults()`: Fine smooth 70, Whiten 30 (Overall), Ruddy 35, filter Pink 6 at 70 (`BeautyCatalog.LIVE_DEFAULT_FILTER_STRENGTH`). The panel opens with it; if the params were never changed, switching back to LIVE also applies it. The thumbnails are rendered off the main thread from a small painted portrait; `panel.setFilterPreview(bitmap)` uses your own image (a ~96 px square portrait works best).
 
 ```kotlin
 videoProcessor.setParams(panel.params)          // the starting look
