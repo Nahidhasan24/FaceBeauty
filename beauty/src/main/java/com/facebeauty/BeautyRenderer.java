@@ -232,6 +232,11 @@ public final class BeautyRenderer {
         fixedFaces = frame;
     }
 
+    /** How visible face effects were on the last {@link #render} (0-1, fade state). GL thread. */
+    float effectPresence() {
+        return presence;
+    }
+
     /** Landmarks for the next {@link #render} call; enables fade but no prediction. */
     void setSyncedFaces(FaceFrame frame) {
         setSyncedFaces(frame, 1f);

@@ -430,7 +430,7 @@ public final class SyncedBeautyRenderer {
         renderer.setSyncedFaces(faces, confidence);
         renderer.render(slots[slot].texture, false, identity, width, height, target);
         TruthProbe tp = truth;
-        if (tp != null) tp.onDrawn(slots[slot].framebuffer, width, height, slotTs[slot], faces);
+        if (tp != null) tp.onDrawn(slots[slot].framebuffer, width, height, slotTs[slot], faces, renderer.effectPresence());
         out.onFrameRendered(slotTs[slot]);
     }
 
