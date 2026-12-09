@@ -77,6 +77,7 @@ public class BeautyGLView extends GLSurfaceView {
      * full-screen pass and a buffer for nothing, ten-plus times a second.
      */
     private final Runnable pollTracker = this::pollTrackerNow;
+    private volatile boolean debugLandmarks;
     private final Runnable queuePoll = () -> queueEvent(pollTracker);
     private volatile String stats = "";
     private int inputFrames;
@@ -120,6 +121,18 @@ public class BeautyGLView extends GLSurfaceView {
         requestRender();
     }
 
+    /**
+     * Debugging: coloured dots on the landmarks each frame is drawn with (lips red, eyes cyan,
+     * brows yellow, irises magenta), drawn in the same frame as the effects, so a gap between the
+     * dots and the real features is exactly how far makeup is off. Turn reshape off to judge it.
+     */
+    public void setDebugLandmarks(boolean on) {
+        debugLandmarks = on;
+        SyncedBeautyRenderer r = renderer;
+        if (r != null) r.setDebugLandmarks(on);
+        requestRender();
+    }
+
     /** Horizontal flip of the output (front-camera frames from Camera2/CameraX are already mirrored). */
     public void setMirror(boolean mirror) {
         this.mirror = mirror;
@@ -127,6 +140,12 @@ public class BeautyGLView extends GLSurfaceView {
 
     public void setScaleType(BeautyRenderer.ScaleType type) {
         scaleType = type;
+    }
+
+    /** Frames the live preview currently runs behind the camera (0 before the first frame). */
+    public int getPreviewDelayFrames() {
+        SyncedBeautyRenderer r = renderer;
+        return r != null ? r.getPreviewDelayFrames() : 0;
     }
 
     /** Rendered frames per second. */
@@ -267,6 +286,7 @@ public class BeautyGLView extends GLSurfaceView {
                     () -> queueEvent(pollTracker));
             r.setParams(params);
             r.setFlowTracking(config.flowTracking);
+            r.setDebugLandmarks(debugLandmarks);
             r.init();
             renderer = r;
             // A new context means the old external texture is gone; the producer must re-request.

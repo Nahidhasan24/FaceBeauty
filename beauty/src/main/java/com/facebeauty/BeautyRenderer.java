@@ -191,6 +191,9 @@ public final class BeautyRenderer {
 
     // AR stickers (see drawOutput).
     private final StickerRenderer stickers = new StickerRenderer();
+    /** Debugging: dots on the landmarks each frame is drawn with (see {@link LandmarkOverlay}). */
+    volatile boolean debugLandmarks;
+    private final LandmarkOverlay overlay = new LandmarkOverlay();
     private final Target tile = new Target();
     private int[] tileRects = new int[4 * 9];
     /** Viewport origin of the composite pass (non-zero only for grid tiles). */
@@ -1212,6 +1215,7 @@ public final class BeautyRenderer {
                 // Stills (no live source) pre-run the particles so the one frame shows them.
                 stickers.draw(spec, faces, presence, opA, opB, opCount, inW, inH, out, 0, 0, now, low, !asyncLut);
             }
+            if (debugLandmarks && presence > 0f) overlay.draw(faces, inW, inH, out, 0, 0);
             return;
         }
         if (tileRects.length < 4 * spec.gridCols * spec.gridRows) tileRects = new int[4 * spec.gridCols * spec.gridRows];
@@ -1232,6 +1236,7 @@ public final class BeautyRenderer {
         }
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
         vpX = vpY = 0;
+        if (debugLandmarks && presence > 0f) overlay.draw(faces, inW, inH, out, 0, 0);
     }
 
     private void drawComposite(int texture, int target, int v, float[] m, int inW, int inH,
@@ -1567,6 +1572,7 @@ public final class BeautyRenderer {
         maskProg.release();
         makeupProg.release();
         presentProg.release();
+        overlay.release();
         makeup.release();
         regions.release();
         browMap.release();

@@ -133,6 +133,14 @@ public final class SyncedBeautyRenderer {
     }
 
     /**
+     * Debugging: draws the landmarks each frame is rendered with as coloured dots on the output
+     * (lips red, eyes cyan, brows yellow), to see whether tracking stays on the face. Any thread.
+     */
+    public void setDebugLandmarks(boolean on) {
+        renderer.debugLandmarks = on;
+    }
+
+    /**
      * Live preview only ({@link #drainPreview}): track landmarks with optical flow and run one
      * frame behind the camera (see {@link BeautyConfig#flowTracking}). Needs a GLES3 context, else
      * ignored. Call before {@link #init}. Video pipelines ({@link #drain}) must leave it off: the
