@@ -175,6 +175,14 @@ public final class BeautyRenderer {
     private final float[] mkSkin = new float[MAX_FACES * 4];
     /** Per face: upright uv of the forehead skin above each brow (brightness reference for brows). */
     private final float[] mkBrow = new float[MAX_FACES * 4];
+    /**
+     * Skin reference points of the first face for the per-frame light statistics
+     * of the composite vertex shader (upright uv): cheeks; forehead above each brow; below the
+     * lower lip, then w = face presence (0 = no face, statistics off). See {@link #skinReferences}.
+     */
+    private final float[] faceRef = new float[12];
+    /** Whether vertex shaders can sample textures (-1 = not asked yet). */
+    private int vertexTextures = -1;
     private int bodyCount;
 
     // Mask geometry: x, y, value per vertex, drawn as a list of commands.
@@ -581,6 +589,7 @@ public final class BeautyRenderer {
     private void buildFaceGeometry(BeautyParams p, int w, int h) {
         opCount = 0;
         bodyCount = 0;
+        faceRef[11] = 0f;
         irisCount = 0;
         cmdTotal = 0;
         maskFloats = 0;
@@ -631,6 +640,10 @@ public final class BeautyRenderer {
             mkFace[b] = upX;
             mkFace[b + 1] = upY;
             makeupReferences(lm, b, mkLip, mkSkin, mkFace, mkBrow);
+            if (bodyCount == 0) {
+                skinReferences(lm, mkFace, mkBrow, faceRef);
+                faceRef[11] = presence;
+            }
             bodyCount++;
 
             if (eye > 0f) {
@@ -691,6 +704,26 @@ public final class BeautyRenderer {
         chin[b + 3] = 1f - (2f * lm[2 * lo + 1] - lm[2 * in + 1]);
         foreheadAbove(lm, FaceRegions.RIGHT_BROW_UPPER, FaceRegions.RIGHT_BROW_LOWER, brow, b);
         foreheadAbove(lm, FaceRegions.LEFT_BROW_UPPER, FaceRegions.LEFT_BROW_LOWER, brow, b + 2);
+    }
+
+    /** Cheek centre: midway between a cheekbone point and the cheek below it. */
+    static final int[][] CHEEK_REFS = {{50, 205}, {280, 425}};
+
+    /**
+     * Skin colour / brightness references of one face for the composite vertex shader (pure;
+     * unit-tested), upright uv: {@code out[0..3]} the two cheek centres, {@code out[4..7]} the
+     * forehead above each brow and {@code out[8..9]} the skin below the lower lip (both taken from
+     * {@link #makeupReferences}' output for face 0). Leaves {@code out[10..11]} alone.
+     */
+    static void skinReferences(float[] lm, float[] chin, float[] brow, float[] out) {
+        for (int i = 0; i < 2; i++) {
+            int a = CHEEK_REFS[i][0], b = CHEEK_REFS[i][1];
+            out[2 * i] = (lm[2 * a] + lm[2 * b]) * 0.5f;
+            out[2 * i + 1] = 1f - (lm[2 * a + 1] + lm[2 * b + 1]) * 0.5f;
+        }
+        System.arraycopy(brow, 0, out, 4, 4);
+        out[8] = chin[2];
+        out[9] = chin[3];
     }
 
     private static void foreheadAbove(float[] lm, int[] upper, int[] lower, float[] out, int at) {
@@ -1272,7 +1305,14 @@ public final class BeautyRenderer {
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
         }
 
-        GlProgram prog = program(compProg, v, Shaders.COMPOSITE_VS, Shaders.COMPOSITE_FS);
+        if (vertexTextures < 0) {
+            int[] n = new int[1];
+            GLES20.glGetIntegerv(GLES20.GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, n, 0);
+            vertexTextures = n[0] > 0 ? 1 : 0;
+        }
+        GlProgram prog = program(compProg, v,
+                vertexTextures > 0 ? Shaders.COMPOSITE_VS : "#define NO_VTF\n" + Shaders.COMPOSITE_VS,
+                Shaders.COMPOSITE_FS);
         prog.use();
 
         setPlacement(prog, inW, inH, out);
@@ -1301,7 +1341,9 @@ public final class BeautyRenderer {
         prog.set1f("uGrain", lk[LOOK_GRAIN]);
         // Wider base taps: 1.5 blur spreads out on the low-res mean (its texel = 1 / mean size).
         prog.set4f("uWide", 1.5f * statSpread / mean.width, 1.5f * statSpread / mean.height,
-                lk[LOOK_WIDE], 0f);
+                lk[LOOK_WIDE], lk[LOOK_CHROMA]);
+        prog.set4fv("uRef[0]", faceRef, 3);
+        prog.set4f("uLow", lk[LOOK_LOW_LIFT], 0f, 0f, 0f);
         prog.set1f("uSharpen", clamp01(p.sharpen));
         prog.set1f("uFaceClarity", lk[LOOK_CLARITY]);
         prog.set1f("uWhiteLift", lk[LOOK_LIFT]);
@@ -1381,7 +1423,9 @@ public final class BeautyRenderer {
     static final int LOOK_LIFT = 5;
     static final int LOOK_PINK = 6;
     static final int LOOK_GLOW = 7;
-    static final int LOOK_SIZE = 8;
+    static final int LOOK_CHROMA = 8;
+    static final int LOOK_LOW_LIFT = 9;
+    static final int LOOK_SIZE = 10;
 
     /**
      * Skin look uniforms from the params (pure; unit-tested). Smoothing: blend toward the guided
@@ -1400,6 +1444,10 @@ public final class BeautyRenderer {
         out[LOOK_LIFT] = 0.7f * white;
         out[LOOK_PINK] = Math.min(0.5f, 1.6f * white);
         out[LOOK_GLOW] = 0.5f * white;
+        // Share of the skin's chroma taken from the smooth base (the shader adds more in a dim room).
+        out[LOOK_CHROMA] = 0.5f * smooth;
+        // Dim-room face lift rides on whitening, full from 25 % of it.
+        out[LOOK_LOW_LIFT] = Math.min(1f, white * 4f);
         return out;
     }
 

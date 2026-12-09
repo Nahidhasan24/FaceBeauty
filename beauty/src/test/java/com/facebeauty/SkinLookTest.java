@@ -21,6 +21,8 @@ public class SkinLookTest {
         assertEquals(0f, l[BeautyRenderer.LOOK_LIFT], 0f);
         assertEquals(0f, l[BeautyRenderer.LOOK_PINK], 0f);
         assertEquals(0f, l[BeautyRenderer.LOOK_GLOW], 0f);
+        assertEquals(0f, l[BeautyRenderer.LOOK_CHROMA], 0f);
+        assertEquals(0f, l[BeautyRenderer.LOOK_LOW_LIFT], 0f);
     }
 
     @Test
@@ -35,6 +37,22 @@ public class SkinLookTest {
         // Whiten 30: a gentle lift and pull toward pink-white.
         assertEquals(0.126f, l[BeautyRenderer.LOOK_LIFT], 1e-4f);
         assertEquals(0.288f, l[BeautyRenderer.LOOK_PINK], 1e-4f);
+        // Skin chroma from the smooth base (more in a dim room, shader side), and most of the
+        // dim-room face lift already at Whiten 30.
+        assertEquals(0.2975f, l[BeautyRenderer.LOOK_CHROMA], 1e-4f);
+        assertEquals(0.72f, l[BeautyRenderer.LOOK_LOW_LIFT], 1e-4f);
+    }
+
+    @Test
+    public void dimRoomLiftFollowsWhitening() {
+        BeautyParams p = BeautyParams.none();
+        p.whitening = 0.1f;
+        assertEquals(0.4f, look(p)[BeautyRenderer.LOOK_LOW_LIFT], 1e-6f);
+        p.whitening = 0.6f; // Whiten 100
+        assertEquals(1f, look(p)[BeautyRenderer.LOOK_LOW_LIFT], 0f);
+        p.whitening = 0f;
+        p.smoothing = 0.85f; // smoothing alone never brightens
+        assertEquals(0f, look(p)[BeautyRenderer.LOOK_LOW_LIFT], 0f);
     }
 
     @Test
@@ -53,6 +71,9 @@ public class SkinLookTest {
             // The pink-white pull never replaces the skin's own colour completely.
             assertTrue(l[BeautyRenderer.LOOK_PINK] <= 0.5f);
             assertTrue(l[BeautyRenderer.LOOK_GLOW] <= 0.5f);
+            // Chroma from the base: never all of it (the shader adds at most 0.6 in the dark, capped at 0.9).
+            assertTrue(l[BeautyRenderer.LOOK_CHROMA] <= 0.5f);
+            assertTrue(l[BeautyRenderer.LOOK_LOW_LIFT] >= 0f && l[BeautyRenderer.LOOK_LOW_LIFT] <= 1f);
         }
         BeautyParams p = BeautyParams.none();
         p.smoothing = 5f;
