@@ -195,13 +195,25 @@ final class Shaders {
             // exposure gain for the face, y = how dark the room is (0 = well lit, 1 = dim room),
             // z = the face's skin brightness, w = how much of the dim-room lift applies.
             + "varying vec4 vLow;\n"
+            // How dark the whole scene is (0 = lit, 1 = dark room), with or without a face.
+            + "varying float vScene;\n"
             + "#ifndef NO_VTF\n"
             + "uniform sampler2D uMean;\n"
             + "uniform vec4 uRef[3];\n" // face 0 skin refs (uv): cheeks; forehead; chin, -, presence
             + "uniform vec4 uLow;\n"    // x = low-light lift amount
             + "const vec3 LUMA = vec3(0.299, 0.587, 0.114);\n"
             + "vec3 refAt(vec2 uv) { return texture2D(uMean, uv).rgb; }\n"
-            + "void lowLight() {\n"
+            // Scene brightness: a 3x3 grid over the frame.
+            + "float sceneLuma() {\n"
+            + "  float sl = 0.0;\n"
+            + "  for (int i = 0; i < 3; i++) {\n"
+            + "    for (int j = 0; j < 3; j++) {\n"
+            + "      sl += dot(refAt(vec2(float(i) + 0.5, float(j) + 0.5) / 3.0), LUMA);\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return sl / 9.0;\n"
+            + "}\n"
+            + "void lowLight(float sl) {\n"
             + "  vec3 k0 = refAt(uRef[0].xy);\n"
             + "  vec3 k1 = refAt(uRef[0].zw);\n"
             + "  vec3 k2 = refAt(uRef[1].xy);\n"
@@ -214,14 +226,6 @@ final class Shaders {
             + "  float lmin = min(min(min(l.x, l.y), min(l.z, l.w)), l4);\n"
             + "  float lmax = max(max(max(l.x, l.y), max(l.z, l.w)), l4);\n"
             + "  float fl = (dot(l, vec4(1.0)) + l4 - lmin - lmax) / 3.0;\n"
-            // Scene brightness: a 3x3 grid over the frame.
-            + "  float sl = 0.0;\n"
-            + "  for (int i = 0; i < 3; i++) {\n"
-            + "    for (int j = 0; j < 3; j++) {\n"
-            + "      sl += dot(refAt(vec2(float(i) + 0.5, float(j) + 0.5) / 3.0), LUMA);\n"
-            + "    }\n"
-            + "  }\n"
-            + "  sl /= 9.0;\n"
             // Dim room = the face AND the scene are dark (dark skin in a bright room is not).
             + "  float dim = smoothstep(0.46, 0.26, fl) * smoothstep(0.48, 0.30, sl) * uRef[2].w;\n"
             + "  float g = mix(1.0, clamp(0.42 / max(fl, 0.05), 1.0, 1.6), dim * uLow.x);\n"
@@ -230,8 +234,11 @@ final class Shaders {
             + "#endif\n"
             + "void main() {\n"
             + "  vLow = vec4(1.0, 0.0, 0.0, 0.0);\n"
+            + "  vScene = 0.0;\n"
             + "#ifndef NO_VTF\n"
-            + "  if (uRef[2].w > 0.0) lowLight();\n"
+            + "  float sl = sceneLuma();\n"
+            + "  vScene = smoothstep(0.40, 0.22, sl);\n"
+            + "  if (uRef[2].w > 0.0) lowLight(sl);\n"
             + "#endif\n"
             + "  vec2 q = aPos * uWarpSize;\n"
             + "  for (int i = 0; i < MAX_OPS; i++) {\n"
@@ -303,6 +310,7 @@ final class Shaders {
             + "uniform int uIrisCount;\n"
             + "uniform vec4 uIris[MAX_IRIS];\n" // centre.xy, radius (px), presence
             + "varying vec2 vUv;\n"
+            + "varying float vScene;\n" // how dark the scene is, face or not (COMPOSITE_VS)
             + "varying vec4 vLow;\n" // dim-room lift, dim factor, face brightness, lift amount (COMPOSITE_VS)
             + "const vec3 LUMA = vec3(0.299, 0.587, 0.114);\n"
             + "float luma(vec3 c) { return dot(c, LUMA); }\n"
@@ -780,10 +788,11 @@ final class Shaders {
             // 6. Colour look over the whole frame.
             + "  if (uGrade > 0.0) {\n"
             + "    vec3 dg = (applyLut(c) - c) * uGrade;\n"
-            // In a dim room most of the frame is near black, where a look's tinted black point (the
+            // In a dark room most of the frame is near black, where a look's tinted black point (the
             // pink looks lift black toward navy) would cast the whole frame violet: there the grade
-            // keeps its lift but not its tint.
-            + "    dg -= (dg - luma(dg)) * (dim * (1.0 - smoothstep(0.1, 0.35, luma(c))));\n"
+            // keeps its lift but not its tint. Keyed on the scene too, so it also holds when the
+            // face is lit (ring light in a dark room) or not found.
+            + "    dg -= (dg - luma(dg)) * (max(dim, vScene) * (1.0 - smoothstep(0.1, 0.35, luma(c))));\n"
             + "    c += dg;\n"
             + "  }\n"
             // 7. Image adjustments over the whole frame; none of them clips.
