@@ -96,11 +96,122 @@ public class FlowTrackerTest {
         assertEquals(2f, shown[shown.length - 1], 0.05f);
     }
 
+    /** Mean distance, luma px, of the given landmarks from the unmoved face. */
+    private static float meanError(float[] lm, int[] idx) {
+        double s = 0;
+        for (int i : idx) s += Math.hypot((lm[2 * i] - FACE[2 * i]) * W, (lm[2 * i + 1] - FACE[2 * i + 1]) * H);
+        return (float) (s / idx.length);
+    }
+
     /** Mean x offset of the landmarks from the true (unmoved) face, luma px. */
     private static float meanShiftX(float[] lm) {
         double s = 0;
         for (int i = 0; i < 468; i++) s += (lm[2 * i] - FACE[2 * i]) * W;
         return (float) (s / 468);
+    }
+
+    /** A textured "hand" (another texture) covering {@code rect} {x0, y0, x1, y1}, shifted by dx. */
+    private static final FlowTestImages HAND = new FlowTestImages(99, 3f, 500);
+
+    private static byte[] withHand(byte[] img, float[] rect, float dx) {
+        byte[] hand = HAND.render(W, H, dx, 0f, 0f, 1f);
+        byte[] out = img.clone();
+        for (int y = (int) rect[1]; y < (int) rect[3]; y++) {
+            for (int x = (int) (rect[0] + dx); x < (int) (rect[2] + dx); x++) {
+                if (x >= 0 && x < W) out[y * W + x] = hand[y * W + x];
+            }
+        }
+        return out;
+    }
+
+    @Test
+    public void handPassingOverTheFaceDoesNotDragTheLandmarks() {
+        // The face holds still; a hand covering the lower-left third of it sweeps right at
+        // 6 luma px per frame (30 px at 720p: a quick gesture). Detections come every other
+        // frame, 2 frames late, and are exact (the landmark model is not fooled by the hand).
+        FlowTracker t = new FlowTracker(1);
+        float[][] out = new float[1][];
+        float x0 = Float.MAX_VALUE, x1 = -Float.MAX_VALUE, y0 = Float.MAX_VALUE, y1 = -Float.MAX_VALUE;
+        for (int i = 0; i < 468; i++) {
+            x0 = Math.min(x0, FACE[2 * i] * W);
+            x1 = Math.max(x1, FACE[2 * i] * W);
+            y0 = Math.min(y0, FACE[2 * i + 1] * H);
+            y1 = Math.max(y1, FACE[2 * i + 1] * H);
+        }
+        float[] hand = {x0 - 20, y0 + 0.55f * (y1 - y0), x0 + 0.35f * (x1 - x0), y1 + 5};
+        float worst = 0f;
+        for (int f = 0; f < 24; f++) {
+            if (f >= 2 && f % 2 == 0) t.onDetection(detection(f - 2, 0, 0, 0f));
+            if (f >= 6) {
+                assertEquals(1, t.get(ts(f - 1), out));
+                worst = Math.max(worst, meanError(out[0], FaceRegions.LIPS_OUTER));
+            }
+            byte[] img = frame(f, 0, 0);
+            t.onFrame(ts(f), f >= 4 ? withHand(img, hand, 6f * (f - 4)) : img, W, H);
+        }
+        // Without outlier rejection the lips follow the hand: up to 9 px off between detections.
+        assertTrue("lip error " + worst, worst < 0.5f);
+    }
+
+    @Test
+    public void lostFaceReportsNoFaceUntilTheNextDetection() {
+        FlowTracker t = new FlowTracker(1);
+        float[][] out = new float[1][];
+        t.onFrame(ts(0), frame(0, 0, 0), W, H);
+        t.onDetection(detection(0, 0, 0, 0f));
+        for (int f = 1; f <= 3; f++) t.onFrame(ts(f), frame(f, 0, 0), W, H);
+        assertEquals(1, t.get(ts(3), out));
+        assertEquals(1f, t.confidence(ts(3)), 1e-3f);
+        // A cut (an unrelated image): nearly every track fails.
+        FlowTestImages other = new FlowTestImages(5, 3f, 500);
+        t.onFrame(ts(4), other.render(W, H, 0, 0, 0, 1), W, H);
+        assertEquals(0, t.get(ts(4), out));
+        assertEquals(0f, t.confidence(ts(4)), 0f);
+        t.onFrame(ts(5), other.render(W, H, 0, 0, 0, 1), W, H);
+        assertEquals(0, t.get(ts(5), out));
+        // The next detection brings the face back.
+        t.onDetection(detection(5, 0, 0, 0f));
+        assertEquals(1, t.get(ts(5), out));
+        assertTrue(t.confidence(ts(5)) > 0.99f);
+    }
+
+    @Test
+    public void briefDetectorDropoutIsHeld() {
+        FlowTracker t = new FlowTracker(1);
+        float[][] out = new float[1][];
+        t.onFrame(ts(0), frame(0, 0.5f, 0), W, H);
+        t.onDetection(detection(0, 0.5f, 0, 0f));
+        for (int f = 1; f <= 4; f++) t.onFrame(ts(f), frame(f, 0.5f, 0), W, H);
+        // The model misses the (well-tracked) face once: tracking goes on.
+        t.onDetection(new FaceFrame(new float[0][], ts(3)));
+        assertEquals(1, t.get(ts(4), out));
+        assertTrue(maxError(out[0], 4, 0.5f, 0) < 0.5f);
+        // Still no face well after the last real detection: it is gone.
+        int late = (int) (FlowTracker.HOLD_NS / PERIOD) + 2;
+        for (int f = 5; f <= late; f++) t.onFrame(ts(f), frame(f, 0.5f, 0), W, H);
+        t.onDetection(new FaceFrame(new float[0][], ts(late)));
+        assertEquals(0, t.get(ts(late), out));
+        assertEquals(0f, t.confidence(ts(late)), 0f);
+    }
+
+    @Test
+    public void largeDisagreementIsCorrectedAtOnceAndLowersConfidence() {
+        FlowTracker t = new FlowTracker(1);
+        float[][] out = new float[1][];
+        t.onFrame(ts(0), frame(0, 0, 0), W, H);
+        t.onDetection(detection(0, 0, 0, 0f));
+        for (int f = 1; f <= 6; f++) t.onFrame(ts(f), frame(f, 0, 0), W, H);
+        // A detection 15 luma px (well over SNAP_HI face widths) from the tracked face.
+        t.onFrame(ts(7), frame(7, 0, 0), W, H);
+        t.onDetection(detection(5, 0, 0, 15f));
+        t.get(ts(7), out);
+        assertEquals(15f, meanShiftX(out[0]), 0.2f);
+        // The landmarks drawn just before (frame 6) were that far off: not trusted.
+        t.onFrame(ts(8), frame(8, 0, 0), W, H);
+        assertTrue(t.confidence(ts(8)) > 0.99f);
+        assertTrue(FlowTracker.confidenceFor(1f, 0.1f) < 0.01f);
+        assertTrue(FlowTracker.confidenceFor(0.2f, 0f) < 0.01f);
+        assertEquals(1f, FlowTracker.confidenceFor(0.9f, 0.01f), 1e-6f);
     }
 
     @Test
@@ -126,11 +237,12 @@ public class FlowTrackerTest {
         // Frames older than the history are gone; the newest are tracked.
         assertEquals(-1, t.get(ts(1), out));
         assertEquals(1, t.get(ts(1 + FlowTracker.HISTORY), out));
-        // A detection older than the anchor is ignored; no face ends tracking.
+        // A detection older than the anchor is ignored; no face (long after the last detection,
+        // so not a dropout) ends tracking: the frame is known to show no face.
         t.onDetection(detection(0, 0, 0, 5f));
         assertEquals(1, t.get(ts(1 + FlowTracker.HISTORY), out));
         t.onDetection(new FaceFrame(new float[0][], ts(1 + FlowTracker.HISTORY)));
-        assertEquals(-1, t.get(ts(1 + FlowTracker.HISTORY), out));
+        assertEquals(0, t.get(ts(1 + FlowTracker.HISTORY), out));
     }
 
     @Test
@@ -141,7 +253,7 @@ public class FlowTrackerTest {
         t.onDetection(detection(0, 0, 0, 0f));
         int frames = (int) (FlowTracker.MAX_ANCHOR_AGE_NS / PERIOD) + 2;
         for (int f = 1; f <= frames; f++) t.onFrame(ts(f), frame(f, 0, 0), W, H);
-        assertEquals(-1, t.get(ts(frames), out));
+        assertEquals(0, t.get(ts(frames), out));
         // The next detection starts over.
         t.onDetection(detection(frames, 0, 0, 0f));
         assertEquals(1, t.get(ts(frames), out));
@@ -216,6 +328,37 @@ public class FlowTrackerTest {
     }
 
     @Test
+    public void flowFieldFitIgnoresAMovingMinority() {
+        float[] shape = FACE.clone();
+        for (int i = 0; i < shape.length; i += 2) {
+            shape[i] *= W;
+            shape[i + 1] *= H;
+        }
+        FlowField field = new FlowField();
+        field.prepare(shape, FlowTracker.POINTS, 80f);
+        int n = FlowTracker.POINTS.length;
+        float[] disp = new float[2 * n];
+        boolean[] valid = new boolean[n];
+        java.util.Arrays.fill(valid, true);
+        // The head shifts by (1, 0.5); a third of the points (an occluder) move by (6, 0).
+        int moved = 0;
+        for (int s = 0; s < n; s++) {
+            boolean hand = s % 3 == 0;
+            disp[2 * s] = hand ? 6f : 1f;
+            disp[2 * s + 1] = hand ? 0f : 0.5f;
+            if (hand) moved++;
+        }
+        field.fitRigid(disp, valid);
+        int outliers = 0;
+        for (int s = 0; s < n; s++) {
+            float r = field.rigidResidual(disp, s);
+            if (s % 3 != 0) assertTrue("face point " + s + " residual " + r, r < 0.05f);
+            if (r > FlowTracker.OUTLIER * field.faceWidth()) outliers++;
+        }
+        assertEquals(moved, outliers);
+    }
+
+    @Test
     public void workerPublishesByTimestamp() throws Exception {
         FlowWorker w = new FlowWorker(1);
         try {
@@ -245,6 +388,7 @@ public class FlowTrackerTest {
             FaceFrame again = w.estimate(ts(5));
             assertTrue(again.faces[0] != got.faces[0]);
             assertTrue(w.getTrackMs() > 0f);
+            assertEquals(1f, w.estimateConfidence(), 1e-3f);
         } finally {
             w.release();
         }

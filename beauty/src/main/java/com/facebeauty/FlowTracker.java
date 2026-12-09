@@ -7,8 +7,10 @@ package com.facebeauty;
  *
  * <p>Per camera frame ({@link #onFrame}, a small luma image): a few dozen face points ({@link
  * #POINTS}: lips, lids, brows, nose, outline, cheeks) are tracked from the previous frame with
- * {@link PyramidalLk}; a forward-backward check rejects bad tracks, whose motion is then taken
- * from their neighbours. Each point's motion is accumulated per frame.
+ * {@link PyramidalLk}; a forward-backward check rejects bad tracks, and so does a robust fit of
+ * the head motion: a track that moves unlike the head ({@link #OUTLIER}, e.g. on a hand passing
+ * over the face) is an outlier. The motion of rejected tracks is taken from the face around
+ * them. Each point's motion is accumulated per frame.
  *
  * <p>Per detection ({@link #onDetection}, for an older frame k): the tracked points are re-seeded
  * on the detected landmarks moved by the motion accumulated since k, so tracking never drifts
@@ -17,8 +19,14 @@ package com.facebeauty;
  * landmarks follow them through a complementary filter: last frame's landmarks moved by this
  * frame's flow, pulled {@link #GAIN} of the way toward the detection-anchored estimate. Flow
  * gives the motion without lag; detections remove drift. A new detection therefore never makes
- * the landmarks jump: the correction is spread over a few frames, while motion is followed at
- * once.
+ * the landmarks jump while the correction is small: it is spread over a few frames, while
+ * motion is followed at once. A large correction is made at once ({@link #SNAP_LO}).
+ *
+ * <p>Robustness: each frame gets a {@link #confidence} (share of good tracks, and how far flow
+ * and detections disagree) that effects fade with, since misplaced makeup looks worse than none
+ * for a moment. When most tracks fail ({@link #LOST_INLIERS}: very fast motion, blur, a cut) the
+ * face counts as lost until the next detection; a detection that misses a well-tracked face is
+ * treated as a dropout for up to {@link #HOLD_NS}.
  *
  * <p>Single thread (see {@link FlowWorker}); allocation-free per frame once sized.
  */
@@ -40,6 +48,46 @@ final class FlowTracker {
      * follows the detector more closely.
      */
     static final float GAIN = 0.5f;
+    /**
+     * A track whose motion this frame differs from the fitted head motion by more than this
+     * (face widths) is an outlier: usually a hand or object passing over the face, sometimes a
+     * bad match. Its motion is then taken from the face around it, so landmarks are not dragged
+     * along with the hand. Lips and lids move less than this per frame even when talking fast.
+     */
+    static final float OUTLIER = 0.03f;
+    /**
+     * The correction toward a new detection-anchored estimate is spread over frames ({@link #GAIN})
+     * while it is small; a gap above {@link #SNAP_LO} face widths is closed faster, and one of
+     * {@link #SNAP_HI} or more at once: the landmarks are then visibly off and sliding them back
+     * over several frames shows makeup in the wrong place for longer than one jump would.
+     */
+    static final float SNAP_LO = 0.03f;
+    static final float SNAP_HI = 0.10f;
+    /**
+     * Below this share of good tracks in a frame the face is lost (a very fast turn, motion
+     * blur, the camera covered, a cut): tracking stops until the next detection and the frame
+     * reports no face, so effects disappear instead of staying where the face was.
+     */
+    static final float LOST_INLIERS = 0.25f;
+    /** With fewer tracked points inside the image than this, their share is not judged. */
+    private static final int MIN_VISIBLE = 8;
+    /**
+     * Confidence ({@link #confidence}) falls from 1 to 0 as the share of good tracks falls from
+     * {@link #CONF_INL_HI} to {@link #CONF_INL_LO}, and as the gap between the flow-moved
+     * landmarks and the detection-anchored estimate grows from {@link #CONF_GAP_LO} to
+     * {@link #CONF_GAP_HI} face widths. Simulated on 26 clips: a gap of 0.03 face widths or a
+     * good-track share under 0.5 comes with lips or brows visibly off in about half the frames.
+     */
+    static final float CONF_INL_LO = 0.3f;
+    static final float CONF_INL_HI = 0.5f;
+    static final float CONF_GAP_LO = 0.025f;
+    static final float CONF_GAP_HI = 0.06f;
+    /**
+     * A detection that finds no face while tracking is healthy, at most this long after the last
+     * detection that did, is taken as a dropout (dark frame, motion blur, a hand) and ignored:
+     * tracking holds instead of effects flickering off.
+     */
+    static final long HOLD_NS = 300_000_000L;
     /** Without a detection for this long, tracking stops (flow alone would drift). */
     static final long MAX_ANCHOR_AGE_NS = 1_000_000_000L;
 
@@ -59,6 +107,15 @@ final class FlowTracker {
     private final float[][][] ringCum;
     private final float[][][] ringX;
     private final boolean[] ringHasX = new boolean[HISTORY];
+    /** Per frame and face: share of tracks that followed the head (1 = all). */
+    private final float[][] ringInliers;
+    private final float[] ringConf = new float[HISTORY];
+    /** Frames known to show no (trackable) face: {@link #get} reports 0 faces for them. */
+    private final boolean[] ringLost = new boolean[HISTORY];
+    /** No face since the last detection without one or since tracking was lost. */
+    private boolean lost;
+    /** Per frame (face 0): gap to the anchored estimate before the filter, face widths. */
+    private final float[] ringGap = new float[HISTORY];
     private int head = -1;
     private int filled;
 
@@ -103,6 +160,7 @@ final class FlowTracker {
         for (int f = 0; f < this.maxFaces; f++) fields[f] = new FlowField();
         ringCum = new float[HISTORY][this.maxFaces][2 * n];
         ringX = new float[HISTORY][this.maxFaces][];
+        ringInliers = new float[HISTORY][this.maxFaces];
         fwd = new float[2 * n];
         back = new float[2 * n];
         okF = new boolean[n];
@@ -122,7 +180,11 @@ final class FlowTracker {
         anchored = false;
         anchorTs = Long.MIN_VALUE;
         pending = null;
-        for (int i = 0; i < HISTORY; i++) ringHasX[i] = false;
+        lost = false;
+        for (int i = 0; i < HISTORY; i++) {
+            ringHasX[i] = false;
+            ringLost[i] = false;
+        }
     }
 
     int lumaWidth() {
@@ -157,10 +219,20 @@ final class FlowTracker {
                 && timestampNs - anchorTs <= MAX_ANCHOR_AGE_NS;
         ringSession[head] = active ? session : -1;
         if (active) {
-            for (int f = 0; f < faces; f++) step(f, ringCum[last][f], ringCum[head][f]);
+            float worst = 1f;
+            for (int f = 0; f < faces; f++) {
+                ringInliers[head][f] = step(f, ringCum[last][f], ringCum[head][f]);
+                worst = Math.min(worst, ringInliers[head][f]);
+            }
+            if (worst < LOST_INLIERS) {
+                loseFace();
+                active = false;
+            }
         } else if (faces > 0) {
-            faces = 0; // lost continuity or no detection for too long: wait for the next one
+            // Lost continuity or no detection for too long: wait for the next one.
+            loseFace();
         }
+        ringLost[head] = lost;
         PyramidalLk.Pyramid t = prev;
         prev = cur;
         cur = t;
@@ -174,8 +246,12 @@ final class FlowTracker {
         }
     }
 
-    /** Tracks face {@code f}'s points from the previous frame (now {@code prev}) into {@code cur}. */
-    private void step(int f, float[] cumPrev, float[] cumOut) {
+    /**
+     * Tracks face {@code f}'s points from the previous frame (now {@code prev}) into {@code cur}.
+     *
+     * @return share of the points whose track passed every check
+     */
+    private float step(int f, float[] cumPrev, float[] cumOut) {
         float[] p = pos[f];
         lk.track(prev, cur, p, null, fwd, okF, n);
         lk.track(cur, prev, fwd, null, back, okB, n);
@@ -185,7 +261,18 @@ final class FlowTracker {
             valid[i] = okF[i] && okB[i] && ex * ex + ey * ey < FB_MAX * FB_MAX;
             disp[2 * i] = fwd[2 * i] - p[2 * i];
             disp[2 * i + 1] = fwd[2 * i + 1] - p[2 * i + 1];
+        }
+        // Tracks that moved unlike the head (fitted robustly on all of them) are outliers.
+        FlowField field = fields[f];
+        field.fitRigid(disp, valid);
+        float maxResid = OUTLIER * field.faceWidth();
+        int visible = 0;
+        for (int i = 0; i < n; i++) {
+            if (valid[i] && field.rigidResidual(disp, i) > maxResid) valid[i] = false;
             if (valid[i]) good++;
+            // Points outside the image cannot be tracked; that says nothing about the others.
+            float x = p[2 * i], y = p[2 * i + 1];
+            if (x >= 0 && y >= 0 && x <= lw - 1 && y <= lh - 1) visible++;
         }
         tracked += good;
         attempted += n;
@@ -205,6 +292,7 @@ final class FlowTracker {
             p[i] += disp[i];
             cumOut[i] = cumPrev[i] + disp[i];
         }
+        return visible < MIN_VISIBLE ? 1f : Math.min(1f, good / (float) visible);
     }
 
     /**
@@ -222,11 +310,19 @@ final class FlowTracker {
             if (det.faces[f] == null || det.faces[f].length < FaceRegions.MIN_LANDMARKS * 2) count = 0;
         }
         if (count == 0) {
-            faces = 0;
-            anchored = false;
+            if (holdThroughDropout(det.timestampNs)) return;
+            loseFace();
             anchorTs = det.timestampNs;
+            // The frames since the detection's own are known to have no face (the newest one is
+            // about to be drawn; older ones are on screen already).
+            for (int i = 0, j = head; i < filled; i++, j = (j - 1 + HISTORY) % HISTORY) {
+                if (ringTs[j] < det.timestampNs) break;
+                ringLost[j] = true;
+                ringHasX[j] = false;
+            }
             return;
         }
+        lost = false;
         int k = find(det.timestampNs);
         boolean continuing = faces == count && k >= 0 && ringSession[k] == session
                 && ringSession[head] == session;
@@ -240,6 +336,8 @@ final class FlowTracker {
                 if (ringTs[j] < det.timestampNs && i > 0) break;
                 ringSession[j] = session;
                 ringHasX[j] = false;
+                ringLost[j] = false;
+                for (int f = 0; f < count; f++) ringInliers[j][f] = 1f;
                 for (int f = 0; f < faces; f++) {
                     float[] c = ringCum[j][f];
                     for (int q = 0; q < c.length; q++) c[q] = 0f;
@@ -275,12 +373,27 @@ final class FlowTracker {
         computeX(head);
     }
 
+    private void loseFace() {
+        faces = 0;
+        anchored = false;
+        lost = true;
+    }
+
+    /** True if a no-face detection should be ignored (see {@link #HOLD_NS}). */
+    private boolean holdThroughDropout(long ts) {
+        if (faces == 0 || !anchored || head < 0 || ringSession[head] != session) return false;
+        if (ts - anchorTs > HOLD_NS) return false;
+        for (int f = 0; f < faces; f++) if (ringInliers[head][f] < CONF_INL_HI) return false;
+        return true;
+    }
+
     /** Landmarks for ring slot {@code j}: complementary filter of flow and the anchored estimate. */
     private void computeX(int j) {
         if (!anchored || faces == 0 || ringSession[j] != session) return;
         int before = (j - 1 + HISTORY) % HISTORY;
         boolean chain = filled > 1 && ringHasX[before] && ringSession[before] == session
                 && ringTs[before] < ringTs[j];
+        float conf = 1f;
         for (int f = 0; f < faces; f++) {
             float[] a = anchor[f];
             int len = a.length;
@@ -299,27 +412,62 @@ final class FlowTracker {
             float[] xb = chain ? ringX[before][f] : null;
             if (xb == null || xb.length != len) {
                 for (int i = 0; i < len; i++) x[i] = a[i] + denseA[i];
+                if (f == 0) ringGap[j] = 0f;
+                conf = Math.min(conf, confidenceFor(ringInliers[j][f], 0f));
                 continue;
             }
             float[] cb = ringCum[before][f];
             for (int i = 0; i < 2 * n; i++) disp[i] = cj[i] - cb[i];
             fields[f].apply(disp, null, denseS, null);
+            // How far the flow-moved landmarks are from the detection-anchored estimate.
+            double gap = 0;
+            for (int i = 0; i < len; i += 2) {
+                float ex = a[i] + denseA[i] - xb[i] - denseS[i];
+                float ey = a[i + 1] + denseA[i + 1] - xb[i + 1] - denseS[i + 1];
+                gap += Math.sqrt(ex * ex + ey * ey);
+            }
+            float gapW = (float) (gap / (len / 2) / fields[f].faceWidth());
+            if (f == 0) ringGap[j] = gapW;
+            float g = gainFor(gapW);
+            conf = Math.min(conf, confidenceFor(ringInliers[j][f], gapW));
             for (int i = 0; i < len; i++) {
                 float moved = xb[i] + denseS[i];
-                x[i] = moved + gain * (a[i] + denseA[i] - moved);
+                x[i] = moved + g * (a[i] + denseA[i] - moved);
             }
         }
         ringHasX[j] = true;
+        ringConf[j] = conf;
+    }
+
+    /** Confidence from a frame's good-track share and gap (face widths); see {@link #CONF_GAP_LO}. */
+    static float confidenceFor(float inliers, float gap) {
+        float a = smoothstep(CONF_INL_LO, CONF_INL_HI, inliers);
+        float b = 1f - smoothstep(CONF_GAP_LO, CONF_GAP_HI, gap);
+        return Math.min(a, b);
+    }
+
+    private static float smoothstep(float lo, float hi, float x) {
+        float t = Math.max(0f, Math.min(1f, (x - lo) / (hi - lo)));
+        return t * t * (3f - 2f * t);
+    }
+
+    /** Share of the gap to the anchored estimate closed this frame (see {@link #SNAP_LO}). */
+    float gainFor(float gapFaceWidths) {
+        if (gapFaceWidths <= SNAP_LO) return gain;
+        if (gapFaceWidths >= SNAP_HI) return 1f;
+        return gain + (1f - gain) * (gapFaceWidths - SNAP_LO) / (SNAP_HI - SNAP_LO);
     }
 
     /**
      * Landmarks for the frame captured at {@code timestampNs}, normalized, into {@code out} (one
      * array per face, resized as needed).
      *
-     * @return number of faces written, or -1 if the frame is unknown or not tracked
+     * @return number of faces written (0 if the frame is known to show no face), or -1 if the
+     *         frame is unknown or not tracked
      */
     int get(long timestampNs, float[][] out) {
         int j = find(timestampNs);
+        if (j >= 0 && ringLost[j]) return 0;
         if (j < 0 || !ringHasX[j] || ringSession[j] != session || faces == 0) return -1;
         int count = Math.min(faces, out.length);
         for (int f = 0; f < count; f++) {
@@ -335,6 +483,25 @@ final class FlowTracker {
             }
         }
         return count;
+    }
+
+    /**
+     * How much the landmarks of a frame can be trusted, 0-1 (1 for frames not tracked; 0 for
+     * frames without a face). Effects should fade with it: landmarks that are probably off are
+     * better not drawn at all.
+     */
+    float confidence(long timestampNs) {
+        int j = find(timestampNs);
+        if (j < 0) return 1f;
+        if (ringLost[j]) return 0f;
+        return ringHasX[j] && ringSession[j] == session ? ringConf[j] : 1f;
+    }
+
+    /** Diagnostics of face 0 for a frame: {inlier share, gap (face widths)}, or null. */
+    float[] stats(long timestampNs) {
+        int j = find(timestampNs);
+        if (j < 0 || !ringHasX[j] || ringSession[j] != session || faces == 0) return null;
+        return new float[]{ringInliers[j][0], ringGap[j]};
     }
 
     /** Capture time of the frame {@code back} frames before the newest, or Long.MIN_VALUE. */

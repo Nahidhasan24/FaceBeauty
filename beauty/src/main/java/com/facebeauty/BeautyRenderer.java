@@ -53,6 +53,12 @@ public final class BeautyRenderer {
 
     private static final float FADE_IN_S = 0.12f;
     private static final float FADE_OUT_S = 0.3f;
+    /**
+     * Fade when the tracker reports its landmarks as unreliable (see
+     * {@link #setSyncedFaces(FaceFrame, float)}): two frames, so that effects are not drawn
+     * where the face probably is not.
+     */
+    private static final float FADE_DOWN_S = 0.067f;
     private static final long STALE_NS = 1_000_000_000L;
     private static final float MAX_PREDICT_S = 0.15f;
     private static final float PREDICT_GAIN = 0.9f;
@@ -68,6 +74,7 @@ public final class BeautyRenderer {
     private volatile FaceFrame fixedFaces;
     /** Per-frame landmarks from {@link SyncedBeautyRenderer} (GL thread only). */
     private FaceFrame syncedFaces;
+    private float syncedConfidence = 1f;
 
     private boolean glReady;
     private boolean es3;
@@ -227,7 +234,17 @@ public final class BeautyRenderer {
 
     /** Landmarks for the next {@link #render} call; enables fade but no prediction. */
     void setSyncedFaces(FaceFrame frame) {
+        setSyncedFaces(frame, 1f);
+    }
+
+    /**
+     * Like {@link #setSyncedFaces(FaceFrame)}, with how much the landmarks can be trusted (0-1):
+     * effects fade quickly toward it (and back in at the usual rate); 0 with no faces means
+     * the face is known to be gone and effects disappear within two frames.
+     */
+    void setSyncedFaces(FaceFrame frame, float confidence) {
         syncedFaces = frame;
+        syncedConfidence = Math.max(0f, Math.min(1f, confidence));
     }
 
     /** Copies the input into {@code dst} upright (identity texture matrix afterwards). */
@@ -512,11 +529,13 @@ public final class BeautyRenderer {
         FaceFrame s = syncedFaces;
         if (s != null) {
             // Landmarks computed for exactly this frame: no prediction or staleness needed.
+            float c = syncedConfidence;
             if (s.faces.length > 0) {
                 faces = s.faces;
-                presence = Math.min(1f, presence + dt / FADE_IN_S);
+                if (presence > c) presence = Math.max(c, presence - dt / FADE_DOWN_S);
+                else presence = Math.min(c, presence + dt / FADE_IN_S);
             } else {
-                presence = Math.max(0f, presence - dt / FADE_OUT_S);
+                presence = Math.max(0f, presence - dt / (c <= 0f ? FADE_DOWN_S : FADE_OUT_S));
                 if (presence == 0f) faces = FaceFrame.EMPTY.faces;
             }
             return;

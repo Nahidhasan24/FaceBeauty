@@ -2,9 +2,10 @@ package com.facebeauty;
 
 /**
  * Turns the displacements of a few tracked face points into displacements of all landmarks: a
- * robust similarity transform (scale, rotation, shift; Huber-weighted least squares) for the
- * head motion, plus each landmark's share of the residual motion of its nearest tracked points
- * (Gaussian weights, damped so that a lone noisy track cannot pull a landmark far). Lips and lids
+ * robust similarity transform (scale, rotation, shift; least squares started around the median
+ * shift, then Huber-weighted with far outliers dropped) for the head motion, plus each landmark's
+ * share of the residual motion of its nearest tracked points (Gaussian weights, damped so that a
+ * lone noisy track cannot pull a landmark far). Lips and lids
  * are tracked points themselves, so their own motion (mouth opening, blinking) comes through the
  * residual.
  *
@@ -22,7 +23,15 @@ final class FlowField {
     static final float SIGMA = 0.07f;
     /** Huber threshold of the similarity fit, as a fraction of the face width. */
     static final float HUBER = 0.005f;
-    private static final int FIT_ITERATIONS = 3;
+    private static final int FIT_ITERATIONS = 4;
+    /**
+     * Scale of the robust start, face widths: the fit starts from Cauchy weights around the
+     * median shift, so that a large minority moving together (a hand over a third of the face)
+     * cannot drag the least-squares start toward itself.
+     */
+    static final float START_SCALE = 0.02f;
+    /** Points further than this from the fitted motion get no weight at all, face widths. */
+    static final float REJECT = 0.05f;
 
     private int dense;
     private int sparse;
@@ -33,6 +42,10 @@ final class FlowField {
     private float[] fitW = new float[0];
     private float[] resid = new float[0];
     private float huber;
+    private float faceW = 1f;
+    /** Scratch for the median of the shifts (robust start of the fit). */
+    private float[] medX = new float[0];
+    private float[] medY = new float[0];
     /** Landmark positions of the shape the field was prepared on (for the similarity part). */
     private float[] shapeCopy = new float[0];
     private final double[] m = new double[20];
@@ -55,6 +68,8 @@ final class FlowField {
             src = new float[sparse * 2];
             fitW = new float[sparse];
             resid = new float[sparse * 2];
+            medX = new float[sparse];
+            medY = new float[sparse];
         }
         if (shapeCopy.length != shape.length) shapeCopy = new float[shape.length];
         System.arraycopy(shape, 0, shapeCopy, 0, shape.length);
@@ -65,6 +80,7 @@ final class FlowField {
         float sigma = Math.max(1e-6f, SIGMA * faceW);
         float inv2s2 = 1f / (2f * sigma * sigma);
         huber = Math.max(1e-6f, HUBER * faceW);
+        this.faceW = Math.max(1e-6f, faceW);
         for (int p = 0; p < dense; p++) {
             float x = shape[2 * p], y = shape[2 * p + 1];
             int base = p * NEIGHBOURS;
@@ -131,6 +147,24 @@ final class FlowField {
         }
     }
 
+    /** Fits the head motion only (see {@link #apply}); then {@link #rigidResidual} per point. */
+    void fitRigid(float[] disp, boolean[] valid) {
+        fit(disp, valid);
+    }
+
+    /** Distance of tracked point {@code s}'s displacement from the last fitted head motion. */
+    float rigidResidual(float[] disp, int s) {
+        float x = src[2 * s] - fcx, y = src[2 * s + 1] - fcy;
+        float ex = disp[2 * s] - (fa * x - fb * y + ftx);
+        float ey = disp[2 * s + 1] - (fb * x + fa * y + fty);
+        return (float) Math.sqrt(ex * ex + ey * ey);
+    }
+
+    /** Face width the field was prepared with (same units as the shapes). */
+    float faceWidth() {
+        return faceW;
+    }
+
     private float px(int p) {
         return shapeCopy[2 * p];
     }
@@ -158,6 +192,20 @@ final class FlowField {
         }
         fcx = cx / n;
         fcy = cy / n;
+        int k = 0;
+        for (int s = 0; s < sparse; s++) {
+            if (fitW[s] <= 0) continue;
+            medX[k] = disp[2 * s];
+            medY[k] = disp[2 * s + 1];
+            k++;
+        }
+        float mx = median(medX, k), my = median(medY, k);
+        float c = START_SCALE * faceW;
+        for (int s = 0; s < sparse; s++) {
+            if (fitW[s] <= 0) continue;
+            float ex = disp[2 * s] - mx, ey = disp[2 * s + 1] - my;
+            fitW[s] = 1f / (1f + (ex * ex + ey * ey) / (c * c));
+        }
         for (int it = 0; it < FIT_ITERATIONS; it++) {
             // Normal equations of dx = a x - b y + tx, dy = b x + a y + ty (centred x, y).
             double sw = 0, sxx = 0, sx = 0, sy = 0, r0 = 0, r1 = 0, r2 = 0, r3 = 0;
@@ -198,8 +246,25 @@ final class FlowField {
                 float ey = disp[2 * s + 1] - (fb * x + fa * y + fty);
                 float r = (float) Math.sqrt(ex * ex + ey * ey);
                 fitW[s] = r <= huber ? 1f : huber / r;
+                if (r > REJECT * faceW) fitW[s] = 0f;
             }
         }
+    }
+
+    /** Median of the first {@code n} values (reorders them); 0 if none. */
+    private static float median(float[] v, int n) {
+        if (n == 0) return 0f;
+        // Insertion sort: n is about a hundred.
+        for (int i = 1; i < n; i++) {
+            float x = v[i];
+            int j = i - 1;
+            while (j >= 0 && v[j] > x) {
+                v[j + 1] = v[j];
+                j--;
+            }
+            v[j + 1] = x;
+        }
+        return (n & 1) == 1 ? v[n / 2] : 0.5f * (v[n / 2 - 1] + v[n / 2]);
     }
 
     private static void set(double[] m, int row, double a, double b, double c, double d, double e) {

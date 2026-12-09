@@ -49,6 +49,7 @@ final class FlowWorker {
     private final long[] pubTs = new long[PUBLISHED];
     private final int[] pubFaces = new int[PUBLISHED];
     private final float[][][] pubX;
+    private final float[] pubConf = new float[PUBLISHED];
     private int pubNext;
 
     // Worker thread scratch.
@@ -57,6 +58,7 @@ final class FlowWorker {
     // GL thread: two alternating output buffers (a result is used for one draw).
     private final float[][][] glOut = new float[2][][];
     private int glNext;
+    private float glConfidence = 1f;
 
     // Statistics.
     private volatile float trackMs;
@@ -119,6 +121,7 @@ final class FlowWorker {
             for (int i = 0; i < PUBLISHED; i++) {
                 if (pubTs[i] != timestampNs) continue;
                 int n = pubFaces[i];
+                glConfidence = pubConf[i];
                 glNext ^= 1;
                 float[][] out = glOut[glNext];
                 if (out == null || out.length != n) {
@@ -134,6 +137,14 @@ final class FlowWorker {
             }
         }
         return null;
+    }
+
+    /**
+     * Confidence of the landmarks last returned by {@link #estimate} (see
+     * {@link FlowTracker#confidence}); 0 with no faces means the face was lost. GL thread.
+     */
+    float estimateConfidence() {
+        return glConfidence;
     }
 
     /** Mean worker time per camera frame (pyramid + tracking), ms. */
@@ -192,6 +203,7 @@ final class FlowWorker {
         if (ts == Long.MIN_VALUE) return;
         int n = core.get(ts, scratch);
         if (n < 0) return;
+        float conf = core.confidence(ts);
         synchronized (lock) {
             int slot = -1;
             for (int i = 0; i < PUBLISHED; i++) if (pubTs[i] == ts) slot = i;
@@ -201,6 +213,7 @@ final class FlowWorker {
             }
             pubTs[slot] = ts;
             pubFaces[slot] = n;
+            pubConf[slot] = conf;
             for (int f = 0; f < n; f++) {
                 float[] src = scratch[f];
                 float[] dst = pubX[slot][f];

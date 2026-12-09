@@ -337,11 +337,13 @@ public final class SyncedBeautyRenderer {
         int i = count - 1 - behind;
         int slot = (head + i) % slots.length;
         FaceFrame faces = null;
+        float confidence = 1f;
         FlowWorker fw = flow;
         if (flowActive && fw != null) {
             faces = fw.estimate(slotTs[slot]);
             flowShown++;
             if (faces == null) flowMissed++;
+            else confidence = fw.estimateConfidence();
         }
         boolean tracked = faces != null;
         if (faces == null) faces = facesFor(slot, true, SystemClock.elapsedRealtimeNanos());
@@ -358,7 +360,7 @@ public final class SyncedBeautyRenderer {
                 probe.drawnExact();
             }
         }
-        renderSlot(slot, faces, target, out);
+        renderSlot(slot, faces, confidence, target, out);
         head = (slot + 1) % slots.length;
         count -= i + 1;
         pruneResults(count > 0 ? slotTs[head] : slotTs[slot]);
@@ -420,7 +422,12 @@ public final class SyncedBeautyRenderer {
     }
 
     private void renderSlot(int slot, FaceFrame faces, BeautyRenderer.Target target, Output out) {
-        renderer.setSyncedFaces(faces);
+        renderSlot(slot, faces, 1f, target, out);
+    }
+
+    /** @param confidence how much {@code faces} can be trusted (flow tracking), see BeautyRenderer */
+    private void renderSlot(int slot, FaceFrame faces, float confidence, BeautyRenderer.Target target, Output out) {
+        renderer.setSyncedFaces(faces, confidence);
         renderer.render(slots[slot].texture, false, identity, width, height, target);
         TruthProbe tp = truth;
         if (tp != null) tp.onDrawn(slots[slot].framebuffer, width, height, slotTs[slot], faces);
