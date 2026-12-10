@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
+
+**Breaking:** brow powder is removed (`BeautyParams.brows` / `browColor`, `BeautyCatalog.BROW_COLORS`, `MakeupLook.browColor()`, catalog items `brows` and `live_brows`). Delete any use of them; saved presets with these keys still load. Everything else is source-compatible with 1.4.0.
 
 * Removed: brow powder. `BeautyParams.brows` and `browColor`, the catalog items `brows` (full panel, Makeup) and `live_brows` (live panel, Skin), `BeautyCatalog.BROW_COLORS`, `MakeupLook.browColor()` and the brow map (`BrowTexture`) are gone; the makeup looks no longer touch the brows. Old presets with `brows`/`browColor` still load (the keys are ignored). Brow lift (`browLift`, a reshape) stays.
 * Fixed: no patch above the eyes with smoothing or whitening. The skin mask cut a band along each brow out of the skin, so with Fine smooth or Whiten the brows sat in an unsmoothed, unwhitened strip with a hard edge against the smoothed, brighter forehead. The band is gone; the eyes and lips are the only holes. Instead the composite keeps only the brow hairs themselves: within a soft zone around each brow (`BeautyRenderer.browZone`), pixels clearly darker than the forehead just above that brow are not smoothed, whitened, glowed, tinted or tanned, and get the face clarity; the skin between and around the hairs is treated like the rest of the face. Without any protection strong smoothing and whitening washed soft brows out. Emulator, the two README clips at Fine smooth 100 + Whiten 100: brows keep their hairs and darkness with no outline; frame-to-frame change in the brow area as before (bd_m 11.75 vs 11.42, bd_f 9.52 vs 9.24; the source clips 12.63, 11.30). Cost: per face pixel, two segment distances; one mean-texture read only inside the zones.

@@ -67,9 +67,9 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.github.Nahidhasan24.FaceBeauty:beauty:1.4.0")
+    implementation("com.github.Nahidhasan24.FaceBeauty:beauty:2.0.0")
     // Only for LiveKit video calls (your app provides io.livekit:livekit-android):
-    implementation("com.github.Nahidhasan24.FaceBeauty:beauty-livekit:1.4.0")
+    implementation("com.github.Nahidhasan24.FaceBeauty:beauty-livekit:2.0.0")
 }
 
 android {
@@ -90,8 +90,8 @@ dependencyResolutionManagement {
 }
 
 dependencies {
-    implementation 'com.github.Nahidhasan24.FaceBeauty:beauty:1.4.0'
-    implementation 'com.github.Nahidhasan24.FaceBeauty:beauty-livekit:1.4.0'   // LiveKit only
+    implementation 'com.github.Nahidhasan24.FaceBeauty:beauty:2.0.0'
+    implementation 'com.github.Nahidhasan24.FaceBeauty:beauty-livekit:2.0.0'   // LiveKit only
 }
 
 android {
