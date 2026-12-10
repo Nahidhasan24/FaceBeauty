@@ -23,6 +23,11 @@ import java.util.concurrent.ConcurrentLinkedQueue;
  * constant number of frames behind the camera, with landmarks interpolated where a later
  * detection already exists and extrapolated a little where not (see {@link PreviewPacer}). The
  * preview then always runs at the camera's frame rate, whatever the model's speed.
+ *
+ * <p>With optical-flow tracking ({@link BeautyConfig#flowTracking}, GLES3) the preview runs only
+ * one frame behind the camera instead: each frame's small luma image goes to a worker thread
+ * ({@link FlowWorker}) that carries the newest detection's landmarks forward to it with optical
+ * flow, so effects stay on the face without waiting for the model.
  */
 public final class SyncedBeautyRenderer {
 
@@ -43,6 +48,9 @@ public final class SyncedBeautyRenderer {
     private static final long PREDICT_MAX_AHEAD_NS = 120_000_000L;
     /** Two detections further apart than this do not give a usable velocity. */
     private static final long PREDICT_MAX_GAP_NS = 250_000_000L;
+    /** Frames the preview runs behind the camera with flow tracking (the luma readback and
+     * tracking of a frame finish well within one frame period). */
+    static final int FLOW_DELAY_FRAMES = 1;
 
     private final BeautyConfig config;
     private final FaceTracker tracker;
@@ -60,6 +68,15 @@ public final class SyncedBeautyRenderer {
     private long fedArrivalNs;
     private final PreviewPacer pacer;
     private final AlignmentProbe probe = new AlignmentProbe();
+    private volatile TruthProbe truth;
+    /** Flow tracking for the live preview (see {@link #setFlowTracking}). */
+    private boolean flowWanted;
+    private boolean flowActive;
+    private boolean flowPending;
+    private volatile FlowWorker flow;
+    private final LumaReadback luma = new LumaReadback();
+    private int flowShown;
+    private int flowMissed;
 
     // GL thread.
     private final Fbo[] slots;
@@ -98,6 +115,8 @@ public final class SyncedBeautyRenderer {
         tracker.setSmoothing(6f, 40f, 4f);
         tracker.setListener(frame -> {
             incoming.add(frame);
+            FlowWorker fw = flow;
+            if (fw != null) fw.onDetection(frame);
             if (onLandmarks != null) onLandmarks.run();
         });
         pacer = new PreviewPacer(config.maxPreviewDelayMs * 1_000_000L);
@@ -114,8 +133,51 @@ public final class SyncedBeautyRenderer {
         renderer.setParams(p);
     }
 
+    /**
+     * Debugging: draws the landmarks each frame is rendered with as coloured dots on the output
+     * (lips red, eyes cyan, brows yellow), to see whether tracking stays on the face. Any thread.
+     */
+    public void setDebugLandmarks(boolean on) {
+        renderer.debugLandmarks = on;
+    }
+
+    /** Testing only: measure every drawn frame's landmarks against an independent detection. */
+    void setTruthProbe(TruthProbe probe) {
+        truth = probe;
+    }
+
+    /**
+     * Live preview only ({@link #drainPreview}): track landmarks with optical flow and run one
+     * frame behind the camera (see {@link BeautyConfig#flowTracking}). Needs a GLES3 context, else
+     * ignored. Call before {@link #init}. Video pipelines ({@link #drain}) must leave it off: the
+     * landmark jitter filter is turned off while it is on.
+     */
+    void setFlowTracking(boolean on) {
+        flowWanted = on;
+    }
+
+    /** True if the preview is tracked with optical flow (set at {@link #init}). */
+    public boolean isFlowTracking() {
+        return flowActive;
+    }
+
     public void init() {
         renderer.init();
+        luma.reset();
+        flowActive = flowWanted && LumaReadback.isSupported();
+        flowPending = false;
+        if (flowActive) {
+            if (flow == null) flow = new FlowWorker(config.maxFaces);
+            else flow.reset();
+            // Flow carries the motion and the filter in FlowTracker removes jitter; smoothing the
+            // detections as well only adds lag (simulated: 15-40 % more error).
+            tracker.setSmoothing(LandmarkSmoother.OFF, 0f, LandmarkSmoother.DEFAULT_D_CUTOFF);
+        } else {
+            FlowWorker fw = flow;
+            flow = null;
+            if (fw != null) fw.release();
+            tracker.setSmoothing(6f, 40f, 4f);
+        }
         for (Fbo f : slots) f.framebuffer = 0;
         head = count = 0;
         results.clear();
@@ -155,6 +217,7 @@ public final class SyncedBeautyRenderer {
         int slot = (head + count) % slots.length;
         slots[slot].ensure(w, h);
         renderer.copyFrame(texture, oes, texMatrix, slots[slot]);
+        if (flowActive) luma.capture(slots[slot].texture, w, h, timestampNs);
         slotTs[slot] = timestampNs;
         slotArrival[slot] = SystemClock.elapsedRealtimeNanos();
         slotFed[slot] = false;
@@ -167,6 +230,8 @@ public final class SyncedBeautyRenderer {
      * while the face holds still). Also completes an in-flight async readback.
      */
     private void feedNewestIfIdle() {
+        FlowWorker fw = flow;
+        if (flowActive && fw != null) flowPending = luma.poll(fw);
         // Take finished results first: they are matched to the frame now with the model (latency).
         collectResults();
         if (renderer.pollReadback(tracker)) return;
@@ -194,7 +259,7 @@ public final class SyncedBeautyRenderer {
      */
     public boolean pollTracker() {
         feedNewestIfIdle();
-        return renderer.isReadbackPending();
+        return renderer.isReadbackPending() || flowPending;
     }
 
     /**
@@ -264,36 +329,67 @@ public final class SyncedBeautyRenderer {
         // repeats or skips a frame, and measured on a talking-head video, winding it down while
         // the face looked still (as the video pipelines skip their wait) cost 1-2 fps in repeated
         // frames and doubled the lip/eyelid error at motion onset (p90 10-12 px vs 5-8 px).
-        int behind = pacer.next();
+        int behind = flowActive ? FLOW_DELAY_FRAMES : pacer.next();
         // Not enough frames queued yet (start, or the delay just grew by a step): show nothing
         // new this time, so the queue fills up to the delay. Drawing the newest frame instead
         // would empty the queue every time and the delay would never take effect.
         if (count - 1 < behind) return false;
         int i = count - 1 - behind;
         int slot = (head + i) % slots.length;
-        FaceFrame faces = facesFor(slot, true, SystemClock.elapsedRealtimeNanos());
+        FaceFrame faces = null;
+        float confidence = 1f;
+        FlowWorker fw = flow;
+        if (flowActive && fw != null) {
+            faces = fw.estimate(slotTs[slot]);
+            flowShown++;
+            if (faces == null) flowMissed++;
+            else confidence = fw.estimateConfidence();
+        }
+        boolean tracked = faces != null;
+        if (faces == null) faces = facesFor(slot, true, SystemClock.elapsedRealtimeNanos());
         if (faces == null) faces = FaceFrame.EMPTY;
         if (slotFed[slot]) {
-            if (hasResult(slotTs[slot])) probe.drawnExact();
-            else probe.drawn(slotTs[slot], faces, newest);
+            FaceFrame own = resultFor(slotTs[slot]);
+            if (own == null) {
+                probe.drawn(slotTs[slot], faces, newest);
+            } else if (tracked) {
+                // Its own landmarks already exist but the tracked ones were drawn: score now.
+                probe.drawn(slotTs[slot], faces, newest);
+                probe.detected(own, width, height);
+            } else {
+                probe.drawnExact();
+            }
         }
-        renderSlot(slot, faces, target, out);
+        renderSlot(slot, faces, confidence, target, out);
         head = (slot + 1) % slots.length;
         count -= i + 1;
         pruneResults(count > 0 ? slotTs[head] : slotTs[slot]);
         return true;
     }
 
-    private boolean hasResult(long ts) {
+    private FaceFrame resultFor(long ts) {
         for (int i = results.size() - 1; i >= 0; i--) {
-            if (results.get(i).timestampNs == ts) return true;
+            if (results.get(i).timestampNs == ts) return results.get(i);
         }
-        return false;
+        return null;
     }
 
     /** Frames the preview currently runs behind the camera ({@link #drainPreview}). */
     public int getPreviewDelayFrames() {
-        return pacer.delayFrames();
+        return flowActive ? FLOW_DELAY_FRAMES : pacer.delayFrames();
+    }
+
+    /**
+     * Flow-tracking diagnostics since the last call: {worker ms per frame (smoothed), share of
+     * drawn frames that had no tracked landmarks and fell back to interpolation/extrapolation,
+     * frames skipped because the worker was busy}. Zeros when flow tracking is off.
+     */
+    public float[] takeFlowStats() {
+        FlowWorker fw = flow;
+        if (!flowActive || fw == null) return new float[3];
+        float missed = flowShown > 0 ? flowMissed / (float) flowShown : 0f;
+        flowShown = flowMissed = 0;
+        return new float[]{fw.getTrackMs(), missed, fw.takeDropped()};
     }
 
     /** Smoothed time from a frame's arrival to its landmarks, ms. */
@@ -326,8 +422,15 @@ public final class SyncedBeautyRenderer {
     }
 
     private void renderSlot(int slot, FaceFrame faces, BeautyRenderer.Target target, Output out) {
-        renderer.setSyncedFaces(faces);
+        renderSlot(slot, faces, 1f, target, out);
+    }
+
+    /** @param confidence how much {@code faces} can be trusted (flow tracking), see BeautyRenderer */
+    private void renderSlot(int slot, FaceFrame faces, float confidence, BeautyRenderer.Target target, Output out) {
+        renderer.setSyncedFaces(faces, confidence);
         renderer.render(slots[slot].texture, false, identity, width, height, target);
+        TruthProbe tp = truth;
+        if (tp != null) tp.onDrawn(slots[slot].framebuffer, width, height, slotTs[slot], faces, renderer.effectPresence());
         out.onFrameRendered(slotTs[slot]);
     }
 
@@ -443,6 +546,10 @@ public final class SyncedBeautyRenderer {
 
     public void release() {
         tracker.setListener(null);
+        FlowWorker fw = flow;
+        flow = null;
+        if (fw != null) fw.release();
+        luma.release();
         renderer.release();
         for (Fbo f : slots) f.release();
         count = 0;

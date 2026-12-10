@@ -48,6 +48,22 @@ public final class BeautyConfig {
      */
     public int maxPreviewDelayMs = 150;
     /**
+     * Live preview ({@link BeautyGLView}): track the face on every camera frame with optical flow
+     * (a small luma copy of each frame, tracked on a worker thread from the newest detection
+     * forward) and show each frame one frame after it arrives, instead of
+     * {@link #maxPreviewDelayMs} behind. Needs OpenGL ES 3 (otherwise the delayed preview is
+     * used). Simulated on talking-head clips with 55-100 ms detections: 33 ms of delay instead of
+     * 100-133 ms, with the same or smaller landmark error on real camera footage. Video pipelines
+     * ignore it.
+     */
+    public boolean flowTracking = true;
+    /**
+     * Testing only: every landmark-model run takes at least this long, ms, measured from when the
+     * frame was handed to the model (the tracker thread waits before publishing the result). Lets
+     * a fast device or emulator show a budget phone's latency. 0 = off; never set it in an app.
+     */
+    public int simulatedDetectionMs;
+    /**
      * Video pipelines ({@link SyncedBeautyRenderer#drain}) hold a frame for its own landmarks
      * only while that matters: if the face (including any single lip or eyelid point) is expected
      * to have moved less than this many pixels since the newest landmarks were taken, the frame

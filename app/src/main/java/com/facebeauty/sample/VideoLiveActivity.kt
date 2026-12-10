@@ -3,6 +3,9 @@ package com.facebeauty.sample
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.SurfaceTexture
+import android.content.Intent
+import android.media.PlaybackParams
+import android.os.Build
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.net.Uri
@@ -16,6 +19,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -49,6 +53,14 @@ import java.util.Locale
  * `looks` takes names and groups from [TestLooks] (skin, image, makeup, brows, stickers, all).
  * Each look runs for `seconds`, from `startMs` into the video, with its name and the frame rate on
  * screen; the panels are hidden.
+ *
+ * Lab bar (interactive mode, top of the screen), for checking by eye that effects stay on the face:
+ * Clip (cycles the .mp4 files in the app's external files folder), Speed (1x, 0.5x, 0.25x, pause),
+ * +1 frame (while paused), Dots (the landmarks each frame is drawn with: lips red, eyes cyan, brows
+ * yellow), Flow (optical-flow tracking on/off), Det (simulated detection time: the device's own,
+ * or 55/80/100 ms like a budget phone), Panel (hide the panels to see the whole face) and Shot
+ * (saves the rendered frame to `files/lab/`). Flow and Det restart the activity with the same
+ * look, clip and position.
  */
 class VideoLiveActivity : ComponentActivity() {
 
@@ -65,9 +77,14 @@ class VideoLiveActivity : ComponentActivity() {
     private var resumed = false
     private var sticker: String? = null
     private var lookName = "panel"
+    private var scripted = false
+    private var dots = false
+    private var speed = 1f
+    private val speeds = listOf(1f, 0.5f, 0.25f, 0f)
+    private lateinit var labBar: View
     private val ticker = object : Runnable {
         override fun run() {
-            label.text = status()
+            label.text = if (scripted) status() else status() + "\n" + labStatus()
             main.postDelayed(this, 500)
         }
     }
@@ -76,11 +93,18 @@ class VideoLiveActivity : ComponentActivity() {
      * script mode also appended to files/live/stats.txt (vivo hides release builds' logcat).
      */
     private var statsFile: File? = null
+    private var truthFile: File? = null
     private val statsLogger = object : Runnable {
         override fun run() {
             val line = "FacePerf: $lookName | ${glView.stats}"
             Log.i("FacePerf", line.substringAfter(": "))
             statsFile?.appendText(line + "\n")
+            // --ez truth true: per-frame landmark error against an independent detection.
+            truthFile?.let { f ->
+                val rows = glView.takeTruthRows()
+                if (rows.isNotEmpty()) f.appendText(rows.lineSequence().filter { it.isNotBlank() }
+                    .joinToString("") { "$lookName,$it\n" })
+            }
             main.postDelayed(this, 1000)
         }
     }
@@ -97,7 +121,9 @@ class VideoLiveActivity : ComponentActivity() {
 
         glView = BeautyGLView(this).apply {
             // Tuning overrides for measurements: --ei previewDelayMs, --ez gpu, --ei detectionSize, --ef stillDriftPx,
-            // --ei detectionHintMs, --ei renderHintMs (0 = no performance hint).
+            // --ei detectionHintMs, --ei renderHintMs (0 = no performance hint), --ez flow (optical-flow
+            // tracking, 1 frame behind; false = the delayed preview), --ei simDetectMs (testing: every
+            // detection takes at least this long, e.g. 55-100 on an emulator to act like a budget phone).
             config = BeautyConfig.forDevice(this@VideoLiveActivity).apply {
                 maxPreviewDelayMs = intent.getIntExtra("previewDelayMs", maxPreviewDelayMs)
                 useGpuDelegate = intent.getBooleanExtra("gpu", useGpuDelegate)
@@ -105,10 +131,18 @@ class VideoLiveActivity : ComponentActivity() {
                 stillFaceDriftPx = intent.getFloatExtra("stillDriftPx", stillFaceDriftPx)
                 detectionHintMs = intent.getIntExtra("detectionHintMs", detectionHintMs)
                 renderHintMs = intent.getIntExtra("renderHintMs", renderHintMs)
+                flowTracking = intent.getBooleanExtra("flow", flowTracking)
+                simulatedDetectionMs = intent.getIntExtra("simDetectMs", simulatedDetectionMs)
             }
             setMirror(false) // a video is not a selfie preview
+            if (intent.getBooleanExtra("truth", false)) setTruthProbe(true)
         }
         panel = BeautyPanelView(this) // live mode
+        intent.getStringExtra("params")?.let { panel.setParams(BeautyParams.fromJson(it)) }
+        sticker = intent.getStringExtra("sticker")
+        dots = intent.getBooleanExtra("dots", false)
+        speed = intent.getFloatExtra("speed", 1f)
+        glView.setDebugLandmarks(dots)
         stickerPanel = StickerPanelView(this).apply { visibility = View.GONE }
         label = TextView(this).apply {
             setTextColor(Color.WHITE)
@@ -137,11 +171,13 @@ class VideoLiveActivity : ComponentActivity() {
             addView(panel, LinearLayout.LayoutParams(-1, -2))
             addView(stickerPanel, LinearLayout.LayoutParams(-1, -2))
         }
+        labBar = labBar(sheet)
         setContentView(FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(glView, FrameLayout.LayoutParams(-1, -1))
+            addView(labBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { topMargin = dp(28) })
             addView(label, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
-                topMargin = dp(32); marginStart = dp(8)
+                topMargin = dp(76); marginStart = dp(8)
             })
             addView(sheet, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         })
@@ -149,7 +185,11 @@ class VideoLiveActivity : ComponentActivity() {
         val source = intent.data ?: intent.getStringExtra("video")?.let { Uri.fromFile(resolve(it)) }
             ?: Uri.fromFile(File(getExternalFilesDir(null), "video.mp4"))
         val looks = intent.getStringExtra("looks")?.split(",")?.map { it.trim() }
-        if (looks != null) sheet.visibility = View.GONE
+        scripted = looks != null
+        if (scripted) {
+            sheet.visibility = View.GONE
+            labBar.visibility = View.GONE
+        }
         apply(panel.params)
         start(source) { if (looks != null) runScript(TestLooks.expand(looks)) }
         main.post(ticker)
@@ -185,6 +225,7 @@ class VideoLiveActivity : ComponentActivity() {
                 setOnPreparedListener {
                     it.seekTo(intent.getIntExtra("startMs", 0))
                     it.start()
+                    if (!scripted) setSpeed(speed)
                     onPlaying()
                 }
                 prepareAsync()
@@ -219,6 +260,9 @@ class VideoLiveActivity : ComponentActivity() {
         val outDir = File(getExternalFilesDir(null), "live").apply { mkdirs() }
         val report = File(outDir, "report.txt").apply { writeText("") }
         statsFile = File(outDir, "stats.txt").apply { writeText("") }
+        if (intent.getBooleanExtra("truth", false)) {
+            truthFile = File(outDir, "truth.csv").apply { writeText("look," + BeautyGLView.truthHeader() + "\n") }
+        }
         fun log(line: String) {
             Log.i(TAG, line)
             report.appendText(line + "\n")
@@ -250,6 +294,118 @@ class VideoLiveActivity : ComponentActivity() {
         }
         log("START ${names.size} looks, ${seconds}s each")
         step(0)
+    }
+
+    // ------------------------------------------------------------------ lab bar
+
+    private fun labBar(sheet: View): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(4), 0, dp(4), 0)
+        }
+        fun button(text: String, onClick: (Button) -> Unit) = Button(this).apply {
+            this.text = text
+            isAllCaps = false
+            textSize = 12f
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dp(10), 0, dp(10), 0)
+            setOnClickListener { onClick(this) }
+            row.addView(this, LinearLayout.LayoutParams(-2, dp(40)).apply { marginEnd = dp(4) })
+        }
+        val clips = clips()
+        val current = File(intent.getStringExtra("video") ?: "video.mp4").name
+        button("Clip: ${current.removeSuffix(".mp4")}") {
+            if (clips.isEmpty()) return@button
+            val next = clips[(clips.indexOf(current) + 1) % clips.size]
+            restart { putExtra("video", next); putExtra("startMs", 0) }
+        }
+        button(speedText()) { b ->
+            speed = speeds[(speeds.indexOf(speed).coerceAtLeast(0) + 1) % speeds.size]
+            setSpeed(speed)
+            b.text = speedText()
+        }
+        button("+1 frame") {
+            val p = player ?: return@button
+            if (speed != 0f) return@button
+            val to = p.currentPosition + 33L
+            if (Build.VERSION.SDK_INT >= 26) p.seekTo(to, MediaPlayer.SEEK_CLOSEST) else p.seekTo(to.toInt())
+        }
+        button(if (dots) "Dots: on" else "Dots: off") { b ->
+            dots = !dots
+            glView.setDebugLandmarks(dots)
+            b.text = if (dots) "Dots: on" else "Dots: off"
+        }
+        button(if (glView.config.flowTracking) "Flow: on" else "Flow: off") {
+            restart { putExtra("flow", !glView.config.flowTracking) }
+        }
+        val sim = glView.config.simulatedDetectionMs
+        button(if (sim > 0) "Det: $sim ms" else "Det: real") {
+            val steps = listOf(0, 55, 80, 100)
+            val next = steps[(steps.indexOf(sim).coerceAtLeast(0) + 1) % steps.size]
+            restart { putExtra("simDetectMs", next) }
+        }
+        button("Panel") { sheet.visibility = if (sheet.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
+        var shots = 0
+        button("Shot") {
+            val dir = File(getExternalFilesDir(null), "lab").apply { mkdirs() }
+            val name = String.format(Locale.US, "shot_%03d.jpg", ++shots + (System.currentTimeMillis() / 1000 % 100000) * 1000)
+            glView.capture { bmp ->
+                File(dir, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                bmp.recycle()
+                main.post { label.text = "saved lab/$name" }
+            }
+        }
+        return HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setBackgroundColor(0x66000000)
+            addView(row)
+        }
+    }
+
+    private fun speedText() = if (speed == 0f) "Speed: pause" else "Speed: ${if (speed == 1f) "1" else speed.toString()}x"
+
+    private fun setSpeed(s: Float) {
+        val p = player ?: return
+        try {
+            if (s == 0f) {
+                p.pause()
+            } else {
+                p.playbackParams = (p.playbackParams ?: PlaybackParams()).setSpeed(s)
+                if (!p.isPlaying) p.start()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "speed $s: $e")
+        }
+    }
+
+    /** The .mp4 files in the app's external files folder. */
+    private fun clips(): List<String> =
+        getExternalFilesDir(null)?.listFiles { f -> f.isFile && f.name.endsWith(".mp4") }
+            ?.map { it.name }?.sorted() ?: emptyList()
+
+    /** Starts this activity again with changed extras, keeping the look, clip and position. */
+    private fun restart(change: Intent.() -> Unit) {
+        val i = Intent(intent).apply {
+            putExtra("params", panel.params.toJson())
+            putExtra("sticker", sticker)
+            putExtra("dots", dots)
+            putExtra("speed", speed)
+            putExtra("startMs", player?.currentPosition ?: 0)
+            change()
+        }
+        finish()
+        overridePendingTransition(0, 0)
+        startActivity(i)
+        overridePendingTransition(0, 0)
+    }
+
+    private fun labStatus(): String {
+        val c = glView.config
+        return String.format(Locale.US, "flow %s  |  det %s  |  behind %d  |  %s",
+            if (c.flowTracking) "on" else "off",
+            if (c.simulatedDetectionMs > 0) "sim ${c.simulatedDetectionMs} ms" else "real",
+            glView.previewDelayFrames, speedText())
     }
 
     private fun apply(p: BeautyParams) {

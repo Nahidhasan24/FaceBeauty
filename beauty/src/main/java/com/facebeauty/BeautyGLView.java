@@ -77,6 +77,9 @@ public class BeautyGLView extends GLSurfaceView {
      * full-screen pass and a buffer for nothing, ten-plus times a second.
      */
     private final Runnable pollTracker = this::pollTrackerNow;
+    private volatile boolean debugLandmarks;
+    private volatile boolean truthWanted;
+    private volatile TruthProbe truthProbe;
     private final Runnable queuePoll = () -> queueEvent(pollTracker);
     private volatile String stats = "";
     private int inputFrames;
@@ -120,6 +123,18 @@ public class BeautyGLView extends GLSurfaceView {
         requestRender();
     }
 
+    /**
+     * Debugging: coloured dots on the landmarks each frame is drawn with (lips red, eyes cyan,
+     * brows yellow, irises magenta), drawn in the same frame as the effects, so a gap between the
+     * dots and the real features is exactly how far makeup is off. Turn reshape off to judge it.
+     */
+    public void setDebugLandmarks(boolean on) {
+        debugLandmarks = on;
+        SyncedBeautyRenderer r = renderer;
+        if (r != null) r.setDebugLandmarks(on);
+        requestRender();
+    }
+
     /** Horizontal flip of the output (front-camera frames from Camera2/CameraX are already mirrored). */
     public void setMirror(boolean mirror) {
         this.mirror = mirror;
@@ -127,6 +142,37 @@ public class BeautyGLView extends GLSurfaceView {
 
     public void setScaleType(BeautyRenderer.ScaleType type) {
         scaleType = type;
+    }
+
+    /**
+     * Testing only (slow: a full-resolution readback and a second landmark model): every other
+     * drawn frame, compares the landmarks the effects used with an independent detection of that
+     * same frame, per region (lips, brows, eyes, outline). Read the results with
+     * {@link #takeTruthRows()}. Call before the view's surface is created.
+     */
+    public void setTruthProbe(boolean on) {
+        truthWanted = on;
+    }
+
+    /**
+     * CSV rows measured since the last call, one per probed frame: {@code ts_ms, iod_px,
+     * speed_iod_s, lips, brows, eyes, oval} (mean landmark error as a share of the inter-ocular
+     * distance) then the same errors in px. Empty when the probe is off.
+     */
+    public String takeTruthRows() {
+        TruthProbe p = truthProbe;
+        return p != null ? p.takeRows() : "";
+    }
+
+    /** Header line for {@link #takeTruthRows()}. */
+    public static String truthHeader() {
+        return TruthProbe.HEADER;
+    }
+
+    /** Frames the live preview currently runs behind the camera (0 before the first frame). */
+    public int getPreviewDelayFrames() {
+        SyncedBeautyRenderer r = renderer;
+        return r != null ? r.getPreviewDelayFrames() : 0;
     }
 
     /** Rendered frames per second. */
@@ -209,6 +255,9 @@ public class BeautyGLView extends GLSurfaceView {
         FaceTracker t = tracker;
         if (t != null) t.close();
         tracker = null;
+        TruthProbe tp = truthProbe;
+        truthProbe = null;
+        if (tp != null) queueEvent(tp::release);
     }
 
     @Override
@@ -266,6 +315,18 @@ public class BeautyGLView extends GLSurfaceView {
             SyncedBeautyRenderer r = new SyncedBeautyRenderer(config, tracker, config.maxSyncDelayMs,
                     () -> queueEvent(pollTracker));
             r.setParams(params);
+            r.setFlowTracking(config.flowTracking);
+            r.setDebugLandmarks(debugLandmarks);
+            if (truthWanted) {
+                if (truthProbe == null) {
+                    try {
+                        truthProbe = new TruthProbe(getContext(), config, 2);
+                    } catch (java.io.IOException e) {
+                        android.util.Log.w("FaceBeauty", "truth probe unavailable", e);
+                    }
+                }
+                r.setTruthProbe(truthProbe);
+            }
             r.init();
             renderer = r;
             // A new context means the old external texture is gone; the producer must re-request.
@@ -387,6 +448,8 @@ public class BeautyGLView extends GLSurfaceView {
      * Pipeline diagnostics, refreshed every second: camera and drawn fps, how many frames the
      * preview runs behind, landmark latency, model time, and how far predicted landmarks were
      * from the real ones (mean / p95 px, and mean px had the newest been reused unchanged).
+     * With flow tracking it ends with the tracker's time per frame, the share of frames drawn
+     * without tracked landmarks, and frames the tracker skipped.
      */
     public String getStats() {
         return stats;
@@ -406,6 +469,11 @@ public class BeautyGLView extends GLSurfaceView {
                         "in %.1f out %.1f behind %d lat %.0f ms det %.0f ms err %.1f/%.1f px (no-pred %.1f, n %d/%d) key %.1f/%.1f px",
                         inputFrames / secs, fps, r.getPreviewDelayFrames(), r.getLandmarkLatencyMs(),
                         getDetectionMs(), a[0], a[1], a[2], (int) a[4], (int) a[3], a[5], a[6]);
+                if (r.isFlowTracking()) {
+                    float[] f = r.takeFlowStats();
+                    stats += String.format(java.util.Locale.US, " flow %.1f ms (untracked %.0f %%, skipped %d)",
+                            f[0], f[1] * 100f, (int) f[2]);
+                }
             }
             inputFrames = 0;
             frames = 0;

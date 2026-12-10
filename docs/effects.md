@@ -97,8 +97,8 @@ Blending between two *different* grades bakes a new LUT for every new `t`. That 
 
 | Field | Effect |
 |---|---|
-| `smoothing` | Edge-preserving smoothing (fast guided filter). Pores and blemishes go; eyes, brows, lips and hair stay sharp |
-| `whitening` | Brightens skin only, with a curve that never clips highlights |
+| `smoothing` | Edge-preserving smoothing (fast guided filter with a wider base, so small tone patches even out too). Pores and blemishes go; a little pore texture comes back so skin never looks plastic. Eyes, brows, lips and hair stay sharp and get a little extra clarity as smoothing goes up |
+| `whitening` | Brightens skin: a mid-tone lift that keeps blacks and highlights (hair, eyes and shadows stay deep, nothing clips), skin colour toward a clean pink-white (brown skin keeps its own hue and richness), and a soft glow on the skin's highlights |
 | `whiteningOverall` | 0 = whitening on skin only (default), 1 = the whole frame (the live panel's "Overall") |
 | `skinTint`, `skinTintAmount` | Skin-only tint (soft light): golden `0xFFE8B060`, peach `0xFFFFC4A8`, porcelain `0xFFFFE4E1`, bronze `0xFFC68A55`, rosy `0xFFF4A7B9` |
 | `rosy` | Healthy pink tone on skin |

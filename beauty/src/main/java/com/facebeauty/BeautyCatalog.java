@@ -462,10 +462,16 @@ public final class BeautyCatalog {
     public static final String FILTER_ORIGIN = "filter_origin";
     /** The filter the live panel starts with and Recover returns to. */
     public static final String LIVE_DEFAULT_FILTER = "filter_pink6";
+    /**
+     * Strength of {@link #LIVE_DEFAULT_FILTER} in the default look (and when it is picked again).
+     * Live-streaming beauty panels run this pink filter at full strength; 0.7 gives most of that
+     * bright pink-white look while grey or sallow skin does not turn lavender.
+     */
+    public static final float LIVE_DEFAULT_FILTER_STRENGTH = 0.7f;
 
     /**
      * What the live panel ({@link BeautyPanelView.Mode#LIVE}) starts with and Recover restores:
-     * Fine smooth 70, Whiten 30 (Overall), Ruddy 35 and the Pink 6 filter at 40; everything else
+     * Fine smooth 70, Whiten 30 (Overall), Ruddy 35 and the Pink 6 filter at 70; everything else
      * off.
      */
     public static BeautyParams liveDefaults() {
@@ -474,7 +480,7 @@ public final class BeautyCatalog {
         find(LIVE_WHITEN).set(p, 0.30f);
         p.whiteningOverall = 1f;
         find("live_ruddy").set(p, 0.35f);
-        find(LIVE_DEFAULT_FILTER).set(p, ColorFilters.DEFAULT_STRENGTH);
+        find(LIVE_DEFAULT_FILTER).set(p, LIVE_DEFAULT_FILTER_STRENGTH);
         return p;
     }
 
@@ -487,7 +493,9 @@ public final class BeautyCatalog {
     }
 
     private static void filter(List<Item> l, String id, String label, ColorGrade grade) {
-        l.add(new Item(id, label, "", Category.FILTER, false, grade == null ? 0f : ColorFilters.DEFAULT_STRENGTH,
+        float def = grade == null ? 0f
+                : id.equals(LIVE_DEFAULT_FILTER) ? LIVE_DEFAULT_FILTER_STRENGTH : ColorFilters.DEFAULT_STRENGTH;
+        l.add(new Item(id, label, "", Category.FILTER, false, def,
                 null, null, null, null, grade, 0, 0f));
     }
 

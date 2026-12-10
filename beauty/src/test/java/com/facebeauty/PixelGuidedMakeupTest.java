@@ -139,7 +139,7 @@ public class PixelGuidedMakeupTest {
 
     @Test
     public void compositeGetsTheReferencesAndNoNewTextureUnits() {
-        String fs = Shaders.COMPOSITE_FS;
+        String fs = LipMemoryTest.withoutLipMemory(Shaders.COMPOSITE_FS);
         for (String u : new String[]{"uMkFace[MAX_BODY]", "uMkLip[MAX_BODY]", "uMkSkin[MAX_BODY]", "uMkBrow[MAX_BODY]"}) {
             assertTrue(u, fs.contains("uniform vec4 " + u + ";"));
         }
