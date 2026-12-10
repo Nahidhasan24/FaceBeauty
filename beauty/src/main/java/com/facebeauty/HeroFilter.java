@@ -70,7 +70,6 @@ public enum HeroFilter {
                 p.sharpen = 0.30f;
                 p.teethWhiten = 0.30f;
                 p.smileLines = 0.25f;
-                p.brows = 0.25f;
                 p.grade = ColorGrade.natural();
                 p.gradeStrength = 0.8f;
                 return p;
@@ -84,8 +83,6 @@ public enum HeroFilter {
                 p.sharpen = 0.25f;
                 p.teethWhiten = 0.40f;
                 p.smileLines = 0.30f;
-                p.brows = 0.20f;
-                p.browColor = 0xFF5A4030; // brown: softer next to fair, glowing skin
                 p.grade = ColorGrade.fair();
                 p.gradeStrength = 0.7f;
                 return p;
@@ -97,8 +94,6 @@ public enum HeroFilter {
                 p.eyeEnlarge = 0.40f;
                 p.eyeshadow = 0.20f;
                 p.eyeshadowColor = 0xFF6D4C41;
-                p.brows = 0.40f;
-                p.browColor = 0xFF2B201C;
                 p.sharpen = 0.40f;
                 p.teethWhiten = 0.30f;
                 p.grade = ColorGrade.natural();
@@ -115,7 +110,6 @@ public enum HeroFilter {
                 p.blushColor = 0xFFFF8A80;
                 p.eyeshadow = 0.40f;
                 p.eyeshadowColor = 0xFF8E5A7A;
-                p.brows = 0.40f;
                 p.highlight = 0.40f;
                 p.sharpen = 0.35f;
                 p.teethWhiten = 0.45f;
@@ -139,8 +133,6 @@ public enum HeroFilter {
                 p.mouthSize = 0.10f;
                 p.blush = 0.35f;
                 p.blushColor = 0xFFE57373;
-                p.brows = 0.50f;
-                p.browColor = 0xFF2B201C;
                 p.highlight = 0.45f;
                 p.sharpen = 0.35f;
                 p.teethWhiten = 0.45f;

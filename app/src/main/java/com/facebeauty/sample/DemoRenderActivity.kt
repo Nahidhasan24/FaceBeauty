@@ -97,7 +97,7 @@ class DemoRenderActivity : ComponentActivity() {
         }
         intent.getStringExtra("bench")?.let { image ->
             thread(name = "gpu-bench") {
-                // Optional: --es benchLooks makeup_party,acne,brows,sticker_cat (TestLooks names)
+                // Optional: --es benchLooks makeup_party,acne,sticker_cat (TestLooks names)
                 val extra = intent.getStringExtra("benchLooks")?.split(",")?.map { it.trim() }.orEmpty()
                 val result = GpuBench.run(this, image, extra)
                 File(filesDir, "bench.txt").writeText(result)

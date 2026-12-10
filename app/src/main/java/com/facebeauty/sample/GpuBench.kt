@@ -29,7 +29,7 @@ object GpuBench {
 
     private const val TAG = "FaceBeautyBench"
 
-    /** @param extra more looks by [TestLooks] name (e.g. makeup_party, acne, brows, sticker_cat) */
+    /** @param extra more looks by [TestLooks] name (e.g. makeup_party, acne, sticker_cat) */
     fun run(context: Context, image: String, extra: List<String> = emptyList()): String {
         val bmp = BitmapFactory.decodeFile(context.filesDir.resolve(image).path)
             ?: return "no image $image"

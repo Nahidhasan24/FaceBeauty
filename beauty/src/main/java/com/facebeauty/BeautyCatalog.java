@@ -192,8 +192,6 @@ public final class BeautyCatalog {
     public static final int[] LENS_COLORS = {
             0xFF6E4B2A, 0xFF9C7A3C, 0xFF8A9AA8, 0xFF4F86C6, 0xFF5E9E6E, 0xFF8E6BBF};
     public static final int[] LASH_COLORS = {0xFF100C0C, 0xFF3E2723};
-    /** Brow powder: black-brown, dark brown (default), brown, soft brown, grey-black. */
-    public static final int[] BROW_COLORS = {0xFF2B201C, 0xFF3E2C23, 0xFF5A4030, 0xFF7A5C4A, 0xFF3A3A3C};
     public static final int[] SKIN_TONES = {0xFFE8B060, 0xFFFFC4A8, 0xFFFFE4E1, 0xFFC68A55, 0xFFF4A7B9};
 
     // ------------------------------------------------------------ simple panel
@@ -374,8 +372,6 @@ public final class BeautyCatalog {
                 p -> p.eyeliner, (p, v) -> p.eyeliner = v, p -> p.eyelinerColor, (p, c) -> p.eyelinerColor = c);
         color(l, "makeup_lashes", "Lashes", "🪶", m, 0.6f, LASH_COLORS,
                 p -> p.eyelashes, (p, v) -> p.eyelashes = v, p -> p.eyelashColor, (p, c) -> p.eyelashColor = c);
-        color(l, "brows", "Brows", "⌒", m, 0.5f, BROW_COLORS,
-                p -> p.brows, (p, v) -> p.brows = v, p -> p.browColor, (p, c) -> p.browColor = c);
         slider(l, "teeth", "Teeth", "😁", m, 0.5f, p -> p.teethWhiten, (p, v) -> p.teethWhiten = v);
 
         // Simple panel: Beauty Level first, then the seven effects, each scaled to its safe max.
@@ -409,7 +405,6 @@ public final class BeautyCatalog {
                 p -> p.darkCircles, (p, v) -> p.darkCircles = v);
         capped(l, "live_wrinkles", "Wrinkles", "〰", ls, 0.5f, 0.70f, false,
                 p -> p.smileLines, (p, v) -> p.smileLines = v);
-        capped(l, "live_brows", "Brows", "⌒", ls, 0.5f, 0.80f, false, p -> p.brows, (p, v) -> p.brows = v);
 
         Category lr = Category.LIVE_RESHAPE;
         capped(l, "live_cheek_thin", "Cheek thin", "💎", lr, 0.4f, 0.5f, false,

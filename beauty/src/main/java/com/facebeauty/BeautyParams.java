@@ -92,15 +92,6 @@ public final class BeautyParams {
      */
     public float eyeliner;
     public int eyelinerColor = 0xFF1A1414;
-    /**
-     * Fills and defines the brows: sparse gaps filled and the shape thickened slightly with a soft
-     * powder in {@link #browColor}, denser toward the lower edge with a feathered tail. Real hairs
-     * stay visible (they are only tinted toward the colour, never painted over). Only acts where
-     * the frame shows brow hair, so the powder never lands on bare skin.
-     */
-    public float brows;
-    /** Brow powder colour; the default dark brown suits black-brown South Asian hair. */
-    public int browColor = 0xFF3E2C23;
 
     /** Colour look applied to the whole frame (null = none). */
     public ColorGrade grade;
@@ -315,11 +306,11 @@ public final class BeautyParams {
     }
 
     /**
-     * Turns off lipstick, gloss, blush, eyeshadow, eyeliner, lashes, brows and lenses (colours are
+     * Turns off lipstick, gloss, blush, eyeshadow, eyeliner, lashes and lenses (colours are
      * kept), and forgets the {@link MakeupLook}.
      */
     public BeautyParams clearMakeup() {
-        lipstick = lipGloss = blush = eyeshadow = eyeliner = eyelashes = brows = lens = 0f;
+        lipstick = lipGloss = blush = eyeshadow = eyeliner = eyelashes = lens = 0f;
         makeupLook = null;
         makeupIntensity = 0f;
         return this;
@@ -596,11 +587,6 @@ public final class BeautyParams {
         return blush > 0f || eyeshadow > 0f || eyeliner > 0f || eyelashes > 0f;
     }
 
-    /** Brow fill is on (it has its own small mask map, drawn only then). */
-    boolean hasBrows() {
-        return brows > 0f;
-    }
-
     /** Any image adjustment is on. */
     boolean hasImage() {
         return brightness != 0f || contrast != 0f || saturation != 0f || warmth != 0f;
@@ -665,7 +651,6 @@ public final class BeautyParams {
             new FloatField("blush", true, p -> p.blush, (p, v) -> p.blush = v),
             new FloatField("eyeshadow", true, p -> p.eyeshadow, (p, v) -> p.eyeshadow = v),
             new FloatField("eyeliner", true, p -> p.eyeliner, (p, v) -> p.eyeliner = v),
-            new FloatField("brows", true, p -> p.brows, (p, v) -> p.brows = v),
             new FloatField("gradeStrength", false,p -> p.gradeStrength, (p, v) -> p.gradeStrength = v),
             new FloatField("skinTintAmount", true, p -> p.skinTintAmount, (p, v) -> p.skinTintAmount = v),
             new FloatField("darkCircles", true, p -> p.darkCircles, (p, v) -> p.darkCircles = v),
@@ -695,7 +680,6 @@ public final class BeautyParams {
             new ColorField("blushColor", p -> p.blushColor, (p, c) -> p.blushColor = c),
             new ColorField("eyeshadowColor", p -> p.eyeshadowColor, (p, c) -> p.eyeshadowColor = c),
             new ColorField("eyelinerColor", p -> p.eyelinerColor, (p, c) -> p.eyelinerColor = c),
-            new ColorField("browColor", p -> p.browColor, (p, c) -> p.browColor = c),
             new ColorField("skinTint", p -> p.skinTint, (p, c) -> p.skinTint = c),
             new ColorField("lensColor", p -> p.lensColor, (p, c) -> p.lensColor = c),
             new ColorField("eyelashColor", p -> p.eyelashColor, (p, c) -> p.eyelashColor = c),

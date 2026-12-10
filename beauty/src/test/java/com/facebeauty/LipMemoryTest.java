@@ -9,7 +9,7 @@ import org.junit.Test;
 /** Lip memory: occluders over the mouth (a hand, a brush) must not take lip colour. */
 public class LipMemoryTest {
 
-    /** The composite shader as compiled without the lip memory (GPUs with 8 texture units). */
+    /** The composite shader as compiled without the frame memory (a GPU short of texture units). */
     static String withoutLipMemory(String fs) {
         return fs.replaceAll("(?s)#ifdef LIP_MEM\\n.*?#endif\\n", "");
     }
@@ -23,11 +23,12 @@ public class LipMemoryTest {
     }
 
     @Test
-    public void ninthSamplerOnlyWithLipMemory() {
+    public void memoryFitsTheEightUnitsGles2Guarantees() {
+        // The brow powder map is gone, so the frame memory takes unit 7: eight in all, on any GPU.
         String fs = Shaders.COMPOSITE_FS;
-        assertEquals(9, samplers(fs));
+        assertEquals(8, samplers(fs));
         String plain = withoutLipMemory(fs);
-        assertEquals(8, samplers(plain));
+        assertEquals(7, samplers(plain));
         assertFalse(plain.contains("uLipMem"));
         assertFalse(plain.contains("LIP_MEM_RANGE"));
         // Every #ifdef LIP_MEM block is closed before the next one starts (no nesting to confuse it).

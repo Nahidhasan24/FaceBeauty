@@ -30,7 +30,7 @@ Every slider is capped (the right-hand column), so even 100 stays natural and us
 **Live (default, `BeautyPanelView.Mode.LIVE`).** The tabbed panel of live-streaming apps:
 * a red strength slider floating above the panel, with a value bubble while dragging (two-way for Chin, Forehead, Nose long, Mouth, Eye space, Brow lift and the Image sliders). Give the panel's top ~58 dp a view of the preview: that strip is see-through and passes taps through.
 * a black sheet with **Skin  Reshape  Makeup  Filter  Image** tabs (it opens on Skin) and **Recover** (back to the starting look)
-* **Skin**: Fine smooth, Acne, Whiten (with an **Overall | Skin** switch: whole frame or skin only), Ruddy, Tan, Clarity, Face 3D, Eye brighten, Tooth whiten, Dark circles, Wrinkles, Brows
+* **Skin**: Fine smooth, Acne, Whiten (with an **Overall | Skin** switch: whole frame or skin only), Ruddy, Tan, Clarity, Face 3D, Eye brighten, Tooth whiten, Dark circles, Wrinkles
 * **Reshape**: Cheek thin, V face, Cheek small, Cheekbones, Eye enlarge, Chin, Forehead, Nose thin, Nose long, Mouth, Eye space, Brow lift
 * **Makeup**: the 11 [makeup looks](effects.md#makeup-looks) (Nude, Soft pink, Coral, Kajal, Doe eyes, Party, Smoky, Berry, Bridal, and Groomed and Sharp for men) as round swatches painted with the look's eye and lip colours. One look at a time; it goes on top of the Skin, Reshape and Filter settings. The slider is the look's strength (a first tap gives 80).
 * the first round button of Skin, Reshape and Makeup resets just that tab (on Makeup it removes the makeup); a pink dot marks effects that are on

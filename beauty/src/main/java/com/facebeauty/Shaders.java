@@ -481,7 +481,7 @@ final class Shaders {
             // colour would pump. The memory keeps the skin's warmth while the face is briefly lost,
             // so the correction holds instead of switching off and on; its brightness is kept for
             // a typical skin colour (not this frame's refs, which come and go with the face).
-            // Without the memory (8 texture units) the cast is off (uLow.y = 0).
+            // Without the memory (a GPU short of texture units) the cast is off (uLow.y = 0).
             + "void warmCast() {\n"
             + "  vec4 lm = texture2D(uLipMem, vec2((float(MAX_BODY) + 0.5) / float(MAX_BODY + 2), 0.5));\n"
             + "  float ws = decWarmth(lm.rg);\n"
@@ -557,21 +557,20 @@ final class Shaders {
             + "uniform vec4 uBodyA[MAX_BODY];\n" // center.xy, axis.xy
             + "uniform vec4 uBodyB[MAX_BODY];\n" // 1/rx, 1/ry, presence, bindi-zone radius (px)
             + "uniform vec4 uBindi[MAX_BODY];\n" // bindi zone per face: segment from xy to zw (px)
+            + "uniform vec4 uBrow[MAX_BODY * 2];\n"  // each brow: segment from xy to zw (px)
+            + "uniform vec4 uBrowK[MAX_BODY * 2];\n" // uv of the forehead above it (xy), zone radius (px), presence
             + "uniform float uBlemish;\n"         // blemish removal strength, 0 = off
             + "uniform float uBlemishR;\n"        // spot-detector ring radius (input px)
             + "uniform sampler2D uMakeup;\n" // MakeupTexture regions: r blush, g lid, b lash line, a lashes
             + "uniform vec4 uMkFace[MAX_BODY];\n" // up axis (xy, unit, px), uv of the skin below the lower lip (zw)
             + "uniform vec4 uMkLip[MAX_BODY];\n"  // uv of the upper / lower lip middles (colour refs)
             + "uniform vec4 uMkSkin[MAX_BODY];\n" // uv of the skin beside the mouth corners
-            + "uniform vec4 uMkBrow[MAX_BODY];\n" // uv of the forehead skin above each brow
             + "#ifdef LIP_MEM\n"
             + "uniform sampler2D uLipMem;\n" // LIP_MEMORY_FS output: one texel per face
             + "#endif\n"
             + "uniform vec4 uBlush;\n"  // rgb, amount
             + "uniform vec4 uShadow;\n"
             + "uniform vec4 uLiner;\n"
-            + "uniform sampler2D uBrows;\n" // r = brow powder density (BrowTexture on the mesh)
-            + "uniform vec4 uBrow;\n"       // rgb, amount
             + "uniform sampler2D uLut;\n"
             + "uniform vec4 uLutP;\n"   // N, columns, 1/width, 1/height
             + "uniform float uGrade;\n"
@@ -718,6 +717,28 @@ final class Shaders {
             + "    vec3 fine = clamp(src - (t1 + t2 + t3 + t4) * 0.25, -0.02, 0.02) * 0.6;\n"
             + "    src = mix(src, avg + fine, blA);\n"
             + "  }\n"
+            // Brow hairs: within a soft zone around each brow, pixels clearly darker than the forehead
+            // just above that brow. Only they are kept from smoothing and whitening; the skin between
+            // and around them is treated like the rest of the face, so no patch shows, and a zone a
+            // little off finds hair or nothing. (A landmark band cut out of the skin showed as an
+            // unsmoothed, unwhitened strip; with no protection, strong smoothing and whitening
+            // washed soft brows out.)
+            + "  float hair = 0.0;\n"
+            + "  if (faceSkin > 0.01) {\n"
+            + "    float ls = luma(src);\n"
+            + "    for (int i = 0; i < MAX_BODY * 2; i++) {\n"
+            + "      if (i >= uBodyCount * 2) break;\n"
+            + "      vec4 bs = uBrow[i];\n"
+            + "      vec4 bk = uBrowK[i];\n"
+            + "      vec2 ab = bs.zw - bs.xy;\n"
+            + "      float bt = clamp(dot(p - bs.xy, ab) / max(dot(ab, ab), 1.0), 0.0, 1.0);\n"
+            + "      float zone = 1.0 - smoothstep(0.5, 1.0, length(p - bs.xy - ab * bt) / max(bk.z, 1.0));\n"
+            + "      if (zone * bk.w > 0.0) {\n"
+            + "        float lr = luma(texture2D(uMean, bk.xy).rgb);\n"
+            + "        hair = max(hair, zone * bk.w * smoothstep(0.1, 0.25, (lr - ls) / max(lr, 0.04)));\n"
+            + "      }\n"
+            + "    }\n"
+            + "  }\n"
             // Tone (whitening/rosy) also covers the eye area at reduced strength so the whole
             // face shifts evenly; smoothing still skips the eyes.
             + "  float skin = max(faceSkin, body);\n"
@@ -729,11 +750,11 @@ final class Shaders {
             // In a dim room (noisy, soft frames) the clarity and the texture restore back off: they
             // would mostly sharpen noise.
             + "  float dim = vLow.y;\n"
-            + "  float fc = uFaceClarity * near * (1.0 - skin) * (1.0 - 0.6 * dim);\n"
+            + "  float fc = uFaceClarity * near * max(1.0 - skin, hair) * (1.0 - 0.6 * dim);\n"
             + "  float w = uSharpen * (1.0 - 0.85 * skin) + (eye + fc * m.b) * 0.9;\n"
             // Smoothing trusts the face mask more than the colour classifier: hazy or grey video
             // (low skin probability) still gets even skin; edges are kept by the guided filter.
-            + "  float sk = max(m.r * mix(0.4, 1.0, sp), body * 0.5) * uSmoothMix;\n"
+            + "  float sk = max(m.r * mix(0.4, 1.0, sp), body * 0.5) * uSmoothMix * (1.0 - hair);\n"
             // 4-neighbour average: feeds both sharpening and the skin-texture restore below.
             + "  vec3 nb = src;\n"
             + "  if (w > 0.001 || sk > 0.001) {\n"
@@ -830,7 +851,7 @@ final class Shaders {
             + "    r = mix(1.0, r, lw * smoothstep(0.0, 0.06, l));\n"
             // Shaded skin (eye sockets, the far cheek, under the jaw) comes up toward the face's own
             // brightness; hairs, lashes and pupils (darker than their surroundings) do not.
-            + "    float sk2 = tone * (1.0 - smoothstep(0.12, 0.3, (mlum - l) / max(mlum, 0.04)));\n"
+            + "    float sk2 = tone * (1.0 - max(hair, smoothstep(0.12, 0.3, (mlum - l) / max(mlum, 0.04))));\n"
             + "    r *= mix(1.0, clamp(vLow.z / max(mlum, 0.03), 1.0, 1.5), 0.5 * sk2 * vLow.w);\n"
             // On skin the lift goes to the local mean, not to the detail left after smoothing: the
             // face gets brighter, its remaining noise does not get bigger.
@@ -849,7 +870,7 @@ final class Shaders {
             // keeps its saturation: no ashy grey on brown skin. Everything else (hair, background)
             // just gets the mid-tone lift.
             + "    float ss = skin * sp;\n"
-            + "    feat = smoothstep(0.12, 0.3, (mlum - l0) / max(mlum, 0.04));\n"
+            + "    feat = max(hair, smoothstep(0.12, 0.3, (mlum - l0) / max(mlum, 0.04)));\n"
             + "    ss *= 1.0 - feat;\n"
             + "    float l1 = l0 + lift * mix(l0, sqrt(l0) * 0.8, ss);\n"
             + "    float k = mix(1.0, min(sqrt(l1 / max(l0, 0.02)), 1.3), ss);\n"
@@ -857,7 +878,7 @@ final class Shaders {
             + "  }\n"
             + "  float wp = tone * uWhitePink;\n"
             + "  if (wp > 0.001) {\n"
-            + "    if (feat < 0.0) feat = smoothstep(0.12, 0.3, (mlum - luma(c)) / max(mlum, 0.04));\n"
+            + "    if (feat < 0.0) feat = max(hair, smoothstep(0.12, 0.3, (mlum - luma(c)) / max(mlum, 0.04)));\n"
             + "    wp *= 1.0 - feat;\n"
             + "  }\n"
             + "  if (wp > 0.001) {\n"
@@ -879,21 +900,22 @@ final class Shaders {
             + "  }\n"
             // Glow: the skin's highlights (forehead, nose, cheekbones; from the blurred mean, so
             // soft) bloom toward a faint pink white, the dewy look of live-streaming beauty.
-            + "  float gw = tone * uGlow;\n"
+            + "  float th = tone * (1.0 - hair);\n" // skin colour effects leave brow hairs alone
+            + "  float gw = th * uGlow;\n"
             + "  if (gw > 0.001) c += (vec3(1.0, 0.96, 0.97) - c) * (gw * smoothstep(0.4, 0.85, mlum));\n"
             // Rosy; its added red scales with the brightness, so a dim face is not tinted magenta.
-            + "  c = mix(c, c * vec3(1.03, 0.95, 0.97) + vec3(0.025, 0.0, 0.01) * min(1.0, luma(c) * 1.6), tone * uRosy);\n"
+            + "  c = mix(c, c * vec3(1.03, 0.95, 0.97) + vec3(0.025, 0.0, 0.01) * min(1.0, luma(c) * 1.6), th * uRosy);\n"
             // Skin tone (golden, peach, porcelain...) on skin only.
-            + "  if (uSkinTint.a > 0.0 && tone > 0.001) {\n"
-            + "    c = mix(c, softLight(clamp(c, 0.0, 1.0), uSkinTint.rgb), tone * uSkinTint.a);\n"
+            + "  if (uSkinTint.a > 0.0 && th > 0.001) {\n"
+            + "    c = mix(c, softLight(clamp(c, 0.0, 1.0), uSkinTint.rgb), th * uSkinTint.a);\n"
             + "  }\n"
             // Tan: multiply by a bronze so skin gets warmer, golden-brown and ~10 % deeper.
-            // The skin mask has padded holes for the brows and lips; untanned, their padding shows
+            // The skin mask has padded holes for the eyes and lips; untanned, their padding shows
             // as a pale outline. Tan also fills thin holes that have skin above and below (a
-            // vertical closing of the mask): brow hair and lips barely change under a bronze
-            // multiply, the outline goes. The open mouth (m.a) is left alone.
+            // vertical closing of the mask): lips barely change under a bronze multiply, the
+            // outline goes. The open mouth (m.a) is left alone.
             + "  if (uTan > 0.0) {\n"
-            + "    float tt = tone;\n"
+            + "    float tt = th;\n"
             + "    if (m.r < 0.95) {\n"
             + "      vec2 dy = vec2(0.0, 0.03);\n"
             + "      tt = max(tt, min(texture2D(uMask, vUv + dy).r, texture2D(uMask, vUv - dy).r) * (1.0 - m.a));\n"
@@ -1053,36 +1075,6 @@ final class Shaders {
             + "        lc += max(d, 0.0) * smoothstep(0.01, 0.08, d) * uGloss * 1.5;\n"
             + "        c = mix(c, lc, a);\n"
             + "      }\n"
-            + "    }\n"
-            + "  }\n"
-            // Brows: powder fill, only where this frame shows brow hair (the pixel or its
-            // surroundings clearly darker than the forehead skin above the brows), so a late or
-            // off landmark never stamps a brow shape onto bare skin; gaps between hairs inside the
-            // brow still fill. Pixels lighter than the powder (gaps, skin between hairs) are pulled
-            // down to it with their own texture kept; hairs already darker keep their darkness and
-            // only take on the colour's hue. The powder never goes darker than ~40 % of the local
-            // mean, so a dark colour stays soft on fair skin.
-            + "  if (uBrow.a > 0.0) {\n"
-            + "    float bd = texture2D(uBrows, vUv).r * uBrow.a;\n"
-            + "    if (bd > 0.002) {\n"
-            + "      vec4 fb = uMkBrow[0];\n"
-            + "      vec2 fp = (uMkLip[0].xy + uMkLip[0].zw) * 0.5 * uSize;\n"
-            + "      for (int i = 1; i < MAX_BODY; i++) {\n"
-            + "        if (i >= uBodyCount) break;\n"
-            + "        vec2 q = (uMkLip[i].xy + uMkLip[i].zw) * 0.5 * uSize;\n"
-            + "        if (distance(p, q) < distance(p, fp)) {\n"
-            + "          fb = uMkBrow[i];\n"
-            + "          fp = q;\n"
-            + "        }\n"
-            + "      }\n"
-            + "      float skinL = max(max(luma(texture2D(uMean, fb.xy).rgb), luma(texture2D(uMean, fb.zw).rgb)), 0.04);\n"
-            + "      float ml = luma(mean);\n"
-            + "      bd *= smoothstep(0.06, 0.2, 1.0 - min(ml, luma(src) * 1.2) / skinL);\n"
-            + "      vec3 cs = clamp(c, 0.0, 1.0);\n"
-            + "      float l = luma(cs);\n"
-            + "      float lp = max(luma(uBrow.rgb), ml * 0.4);\n"
-            + "      float lt = min(l, lp + (l - ml) * 0.6);\n"
-            + "      c = mix(c, setLum(mix(cs, uBrow.rgb, 0.6), lt), bd);\n"
             + "    }\n"
             + "  }\n"
             // 5. Teeth: bright, low-red pixels inside the mouth only (tongue/gums untouched).
