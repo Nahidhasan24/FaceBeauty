@@ -19,7 +19,7 @@ Real-time, on-device face beautification for Android: skin retouch, face reshape
 | Skin | Smooth, Whiten, Skin tone (golden, peach, porcelain, bronze, rosy), Rosy, Tan, Blemish (acne), Clarity, Dark circles, Smile lines, Highlight, Neck match |
 | Reshape | Big eyes, Slim face, Small face, V chin, Chin length ±, Cheekbones, Forehead ±, Slim nose, Nose length ±, Mouth ±, Eye distance ±, Brow lift ± |
 | Eyes | Bright eyes, Coloured lenses, Lashes, Eyeliner, Eyeshadow, Dark circles |
-| Makeup | Lipstick (with gloss), Blush, Brows, Eyeshadow, Eyeliner, Lashes, Teeth whitening. 11 makeup looks (`MakeupLook`): Nude, Soft pink, Coral, Kajal, Doe eyes, Party, Smoky, Berry, Bridal; Groomed and Sharp for men |
+| Makeup | Lipstick (with gloss), Blush, Eyeshadow, Eyeliner, Lashes, Teeth whitening. 11 makeup looks (`MakeupLook`): Nude, Soft pink, Coral, Kajal, Doe eyes, Party, Smoky, Berry, Bridal; Groomed and Sharp for men |
 | Image | Brightness ±, Contrast ±, Saturation ±, Warmth ± (whole frame, after the filter) |
 | Stickers | 27 animated AR stickers drawn in code (`Stickers`, picker `StickerPanelView`): Cute (kitty, bunny, teddy, flower crown, hearts, stars), Funny (glasses, mustache, clown, piggy, doggy), Magic particle and glow effects (love burst, angel, butterflies, sakura, snow, party, neon, fire), Make Up face paint (freckles, glitter, bindi, flag, whiskers), Grid (2x2, 3x3, mirror) |
 
@@ -41,11 +41,11 @@ The live panel's starting look (`BeautyCatalog.liveDefaults()`: Fine smooth, Whi
 
 <sub>Source footage: free stock clips from [Pexels](https://www.pexels.com): [Elegant Bengali Woman in Traditional Saree Outdoors](https://www.pexels.com/video/elegant-bengali-woman-in-traditional-saree-outdoors-40290378/) by Capture Point and [Young Man in Traditional Attire in Green Forest](https://www.pexels.com/video/young-man-in-traditional-attire-in-green-forest-35203853/) by Mahadi Hassan Molla, used under the [Pexels license](https://www.pexels.com/license/).</sub>
 
-### Makeup, tan and brows
+### Makeup, tan and brow lift
 
-<p align="center"><img src="docs/images/makeup-before-after.jpg" width="720" alt="Original next to Tan and the Soft Pink, Party, Bridal and Smoky makeup looks on a woman; Original next to the live beauty look, Tan, Brows, the Groomed look and Brow lift on a man"></p>
+<p align="center"><img src="docs/images/makeup-before-after.jpg" width="720" alt="Original next to Tan and the Soft Pink, Party, Bridal and Smoky makeup looks on a woman; Original next to the live beauty look, Tan, Fine smooth and Whiten at 100, the Groomed look and Brow lift on a man"></p>
 
-Original (left) and the live panel's starting look with one change each: [makeup looks](docs/effects.md#makeup-looks) at 100, Tan, Brows and Brow lift. Lipstick is a tint that keeps the lip's own shading; liner and lashes deepen the real lash line, with no painted strokes.
+Original (left) and the live panel's starting look with one change each: [makeup looks](docs/effects.md#makeup-looks) at 100, Tan, Fine smooth + Whiten at 100 and Brow lift. Lipstick is a tint that keeps the lip's own shading; liner and lashes deepen the real lash line, with no painted strokes.
 
 ### AR stickers
 

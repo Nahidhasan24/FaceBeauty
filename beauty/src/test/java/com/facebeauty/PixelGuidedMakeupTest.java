@@ -140,12 +140,13 @@ public class PixelGuidedMakeupTest {
     @Test
     public void compositeGetsTheReferencesAndNoNewTextureUnits() {
         String fs = LipMemoryTest.withoutLipMemory(Shaders.COMPOSITE_FS);
-        for (String u : new String[]{"uMkFace[MAX_BODY]", "uMkLip[MAX_BODY]", "uMkSkin[MAX_BODY]", "uMkBrow[MAX_BODY]"}) {
+        for (String u : new String[]{"uMkFace[MAX_BODY]", "uMkLip[MAX_BODY]", "uMkSkin[MAX_BODY]"}) {
             assertTrue(u, fs.contains("uniform vec4 " + u + ";"));
         }
         int samplers = 0;
         for (String s : fs.split("\n")) if (s.startsWith("uniform sampler2D ") || s.startsWith("uniform INPUT_SAMPLER ")) samplers++;
-        assertEquals(8, samplers);
+        // Seven without the frame memory (it takes unit 7 under LIP_MEM, eight in all).
+        assertEquals(7, samplers);
     }
 
     /** Signed distance of an upright-uv point above landmark {@code i} along the face's up axis (px). */

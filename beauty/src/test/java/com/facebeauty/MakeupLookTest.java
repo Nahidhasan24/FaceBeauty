@@ -23,7 +23,7 @@ public class MakeupLookTest {
     /** Every field a look may write; everything else in BeautyParams must survive apply(). */
     private static final Set<String> MAKEUP_FIELDS = new HashSet<>(Arrays.asList(
             "lipstick", "lipColor", "lipGloss", "blush", "blushColor", "eyeshadow", "eyeshadowColor",
-            "eyeliner", "eyelinerColor", "eyelashes", "eyelashColor", "lens", "lensColor", "brows", "browColor",
+            "eyeliner", "eyelinerColor", "eyelashes", "eyelashColor", "lens", "lensColor",
             "makeupLook", "makeupIntensity"));
 
     /** lipstick, lipGloss, blush, eyeshadow, eyeliner, eyelashes, lens. */

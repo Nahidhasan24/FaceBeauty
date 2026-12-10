@@ -91,10 +91,6 @@ public final class BeautyRenderer {
     private int regionTex;
     private final Fbo regions = new Fbo();
     private boolean regionsDrawn;
-    /** Brow powder mask (R), drawn on the mesh only while brows are on. */
-    private final Fbo browMap = new Fbo();
-    private int browTex;
-    private boolean browsDrawn;
     private final float[] iris = new float[MAX_FACES * 2 * 4];
     private int irisCount;
     private int meshIbo;
@@ -109,8 +105,8 @@ public final class BeautyRenderer {
     private final Fbo mask = new Fbo();
     private final Fbo detect = new Fbo();
     /**
-     * Lip memory ({@link Shaders#LIP_MEMORY_FS}), ping-pong: one texel per face. Needs a ninth
-     * fragment texture unit (most GLES3 GPUs have 16); without it lips behave as before.
+     * Frame memory ({@link Shaders#LIP_MEMORY_FS}), ping-pong: lips per face, the light. It takes
+     * the composite's eighth texture unit (unit 7), the last one GLES2 guarantees.
      */
     private final Fbo[] lipMem = {new Fbo(), new Fbo()};
     private int lipMemCur;
@@ -124,7 +120,7 @@ public final class BeautyRenderer {
     private int lipMemUnits = -1;
     private final float[] lipMemState = new float[MAX_FACES * 4];
     private static final int MEM_WIDTH = MAX_FACES + 2;
-    private static final int LIP_MEM_UNIT = 8;
+    private static final int LIP_MEM_UNIT = 7;
     private FloatBuffer quad;
     private int gridVbo;
     private int gridIbo;
@@ -167,7 +163,7 @@ public final class BeautyRenderer {
     private float presence;
     /**
      * How far the landmarks can be trusted (0-1, fade state; flow tracking's confidence, else 1).
-     * Only effects that show where the landmarks are wrong (makeup, brows, lip and eye masks,
+     * Only effects that show where the landmarks are wrong (makeup, lip and eye masks,
      * reshape, iris, stickers) fade with it: a feathered skin mask a little off is invisible,
      * while switching smoothing off and on would make the face flicker in dim rooms.
      */
@@ -200,8 +196,15 @@ public final class BeautyRenderer {
      */
     private final float[] mkLip = new float[MAX_FACES * 4];
     private final float[] mkSkin = new float[MAX_FACES * 4];
-    /** Per face: upright uv of the forehead skin above each brow (brightness reference for brows). */
+    /** Per face: upright uv of the forehead skin above each brow (a skin colour reference). */
     private final float[] mkBrow = new float[MAX_FACES * 4];
+    /**
+     * Per brow (right, left of each face): the zone where pixels clearly darker than the forehead
+     * above it count as brow hair, kept from smoothing and whitening: a segment (px, v up), then
+     * the forehead's uv, the zone radius (px) and the presence. See {@link #browZone}.
+     */
+    private final float[] brow = new float[MAX_FACES * 8];
+    private final float[] browK = new float[MAX_FACES * 8];
     /**
      * Skin reference points of the first face for the per-frame light statistics
      * of the composite vertex shader (upright uv): cheeks; forehead above each brow; below the
@@ -268,7 +271,7 @@ public final class BeautyRenderer {
     }
 
     /**
-     * How visible the landmark-exact effects (makeup, brows, reshape) were on the last
+     * How visible the landmark-exact effects (makeup, reshape) were on the last
      * {@link #render} (0-1, fade state). GL thread.
      */
     float effectPresence() {
@@ -374,8 +377,7 @@ public final class BeautyRenderer {
         tmp.framebuffer = mean.framebuffer = dev.framebuffer = mask.framebuffer = detect.framebuffer = 0;
         makeup.framebuffer = 0;
         regions.framebuffer = 0;
-        browMap.framebuffer = 0;
-        makeupTex = regionTex = browTex = meshIbo = lutTex = 0;
+        makeupTex = regionTex = meshIbo = lutTex = 0;
         lutKey = null;
         lutParams = null;
         lutRequested = null;
@@ -421,8 +423,6 @@ public final class BeautyRenderer {
         drawMask();
         if (timer != null) timer.mark("makeup");
         makeupDrawn = drawMakeup(p, inW, inH);
-        if (timer != null) timer.mark("brows");
-        browsDrawn = drawBrows(p, inW, inH);
         if (timer != null) timer.mark("regions");
         regionsDrawn = drawRegions(p, inW, inH);
         updateLut(p);
@@ -685,6 +685,14 @@ public final class BeautyRenderer {
             mkFace[b] = upX;
             mkFace[b + 1] = upY;
             makeupReferences(lm, b, mkLip, mkSkin, mkFace, mkBrow);
+            for (int k = 0; k < 2; k++) {
+                int at = 2 * b + 4 * k;
+                browK[at] = mkBrow[b + 2 * k];
+                browK[at + 1] = mkBrow[b + 2 * k + 1];
+                browK[at + 2] = browZone(lm, k == 0 ? FaceRegions.RIGHT_BROW_UPPER : FaceRegions.LEFT_BROW_UPPER,
+                        k == 0 ? FaceRegions.RIGHT_BROW_LOWER : FaceRegions.LEFT_BROW_LOWER, w, h, brow, at);
+                browK[at + 3] = presence;
+            }
             if (bodyCount == 0) {
                 skinReferences(lm, mkFace, mkBrow, faceRef);
                 faceRef[11] = presence;
@@ -769,6 +777,32 @@ public final class BeautyRenderer {
         System.arraycopy(brow, 0, out, 4, 4);
         out[8] = chin[2];
         out[9] = chin[3];
+    }
+
+    /**
+     * The zone around one brow where hair is looked for (pure; unit-tested): writes the segment
+     * (px, v up) between the brow's ends, moved half way up toward its arch, at {@code out[at..at+3]}
+     * and returns the zone radius (px), which reaches past the brow's edges and its arch. Wide on
+     * purpose: inside it only pixels clearly darker than the forehead count, so a zone a little
+     * off still finds the hairs and never the skin.
+     */
+    static float browZone(float[] lm, int[] upper, int[] lower, int w, int h, float[] out, int at) {
+        int n = upper.length - 1, m = n / 2;
+        float ox = (px(lm, upper[0], w) + px(lm, lower[0], w)) * 0.5f;
+        float oy = (py(lm, upper[0], h) + py(lm, lower[0], h)) * 0.5f;
+        float ix = (px(lm, upper[n], w) + px(lm, lower[n], w)) * 0.5f;
+        float iy = (py(lm, upper[n], h) + py(lm, lower[n], h)) * 0.5f;
+        float mx = (px(lm, upper[m], w) + px(lm, lower[m], w)) * 0.5f;
+        float my = (py(lm, upper[m], h) + py(lm, lower[m], h)) * 0.5f;
+        float ax = (mx - (ox + ix) * 0.5f) * 0.5f, ay = (my - (oy + iy) * 0.5f) * 0.5f;
+        out[at] = ox + ax;
+        out[at + 1] = oy + ay;
+        out[at + 2] = ix + ax;
+        out[at + 3] = iy + ay;
+        float thick = (float) Math.hypot(px(lm, upper[m], w) - px(lm, lower[m], w),
+                py(lm, upper[m], h) - py(lm, lower[m], h));
+        float len = (float) Math.hypot(ix - ox, iy - oy);
+        return Math.max(thick, 0.12f * len) * 1.4f + (float) Math.hypot(ax, ay);
     }
 
     private static void foreheadAbove(float[] lm, int[] upper, int[] lower, float[] out, int at) {
@@ -976,15 +1010,15 @@ public final class BeautyRenderer {
         emitPolygon(pts, n, 0.97f, 0.1f);
         endCmd();
 
-        // Holes in skin: eyes (tight, so no unwhitened ring shows around them), brows, lips.
-        // With untrusted landmarks they would sit off the features as unsmoothed patches, so
-        // they fade with trust (the features then get the skin treatment for those frames).
+        // Holes in skin: eyes (tight, so no unwhitened ring shows around them) and lips. Not the
+        // brows: a landmark band there showed as an unsmoothed, unwhitened patch above the eyes.
+        // The composite keeps only the brow hairs themselves, by pixel (see browZone). With
+        // untrusted landmarks the holes would sit off the features as unsmoothed patches, so they
+        // fade with trust.
         beginCmd(MODE_CUT, trust, 0f, 0f, 0f);
         emitPolygon(pts, gather(lm, FaceRegions.RIGHT_EYE, pts), 1.1f, 0.15f);
         emitPolygon(pts, gather(lm, FaceRegions.LEFT_EYE, pts), 1.1f, 0.15f);
         emitPolygon(pts, gather(lm, FaceRegions.LIPS_OUTER, pts), 1.08f, 0.12f);
-        emitStrip(lm, FaceRegions.RIGHT_BROW_UPPER, FaceRegions.RIGHT_BROW_LOWER);
-        emitStrip(lm, FaceRegions.LEFT_BROW_UPPER, FaceRegions.LEFT_BROW_LOWER);
         endCmd();
 
         // Lips (G) = where lip colour may go: a soft prior, 0.5 on the landmark contour and fading
@@ -1109,23 +1143,6 @@ public final class BeautyRenderer {
         }
     }
 
-    /** Solid band between two landmark rows (brows are curved, so no centroid fan). */
-    private void emitStrip(float[] lm, int[] upper, int[] lower) {
-        ensureMaskCapacity(upper.length * 6 * 3);
-        for (int i = 0; i + 1 < upper.length; i++) {
-            float ux0 = lm[2 * upper[i]], uy0 = 1f - lm[2 * upper[i] + 1];
-            float ux1 = lm[2 * upper[i + 1]], uy1 = 1f - lm[2 * upper[i + 1] + 1];
-            float lx0 = lm[2 * lower[i]], ly0 = 1f - lm[2 * lower[i] + 1];
-            float lx1 = lm[2 * lower[i + 1]], ly1 = 1f - lm[2 * lower[i + 1] + 1];
-            vert(ux0, uy0, 1f);
-            vert(lx0, ly0, 1f);
-            vert(ux1, uy1, 1f);
-            vert(ux1, uy1, 1f);
-            vert(lx0, ly0, 1f);
-            vert(lx1, ly1, 1f);
-        }
-    }
-
     private void vert(float x, float y, float val) {
         maskVerts[maskFloats++] = x;
         maskVerts[maskFloats++] = y;
@@ -1220,7 +1237,7 @@ public final class BeautyRenderer {
         blur(tmp.texture, 0f, sy);
     }
 
-    /** Whether this GPU has the extra texture unit the lip memory needs (GL thread). */
+    /** Whether this GPU has the texture unit the frame memory uses (every GLES2 one; GL thread). */
     private boolean lipMemSupported() {
         if (lipMemUnits < 0) {
             int[] n = new int[2];
@@ -1481,10 +1498,11 @@ public final class BeautyRenderer {
         prog.set4fv("uBodyA[0]", bodyA, bodyCount);
         prog.set4fv("uBodyB[0]", bodyB, bodyCount);
         prog.set4fv("uBindi[0]", bindi, bodyCount);
+        prog.set4fv("uBrow[0]", brow, bodyCount * 2);
+        prog.set4fv("uBrowK[0]", browK, bodyCount * 2);
         prog.set4fv("uMkFace[0]", mkFace, bodyCount);
         prog.set4fv("uMkLip[0]", mkLip, bodyCount);
         prog.set4fv("uMkSkin[0]", mkSkin, bodyCount);
-        prog.set4fv("uMkBrow[0]", mkBrow, bodyCount);
         if (lipMemSupported()) {
             bindTexture(LIP_MEM_UNIT, GLES20.GL_TEXTURE_2D, frameMemReady ? lipMem[lipMemCur].texture : 0);
             prog.set1i("uLipMem", LIP_MEM_UNIT);
@@ -1500,9 +1518,6 @@ public final class BeautyRenderer {
         setColor(prog, "uShadow", p.eyeshadowColor, makeupDrawn ? clamp01(p.eyeshadow) : 0f);
         setColor(prog, "uLiner", p.eyelinerColor, makeupDrawn ? clamp01(p.eyeliner) : 0f);
         setColor(prog, "uLash", p.eyelashColor, makeupDrawn ? clamp01(p.eyelashes) : 0f);
-        bindTexture(7, GLES20.GL_TEXTURE_2D, browsDrawn ? browMap.texture : 0);
-        prog.set1i("uBrows", 7);
-        setColor(prog, "uBrow", p.browColor, browsDrawn ? clamp01(p.brows) : 0f);
         bindTexture(6, GLES20.GL_TEXTURE_2D, regionsDrawn ? regions.texture : 0);
         prog.set1i("uRegions", 6);
         if (regionsDrawn) {
@@ -1589,17 +1604,6 @@ public final class BeautyRenderer {
         if (!p.hasMakeup() || precise <= 0f || faces.length == 0) return false;
         if (makeupTex == 0) makeupTex = GlUtil.createMipmappedTexture(MakeupTexture.create(), MakeupTexture.SIZE);
         return drawMeshMap(makeupTex, makeup, Math.max(16, inW / 2), Math.max(16, inH / 2));
-    }
-
-    /**
-     * Brow powder mask on the tracked mesh, only while brows are on: one more draw of the same
-     * mesh with the same program into a half-resolution map (a soft mask needs no more, on any
-     * tier). Its own map because the makeup and region maps use all four channels.
-     */
-    private boolean drawBrows(BeautyParams p, int inW, int inH) {
-        if (!p.hasBrows() || precise <= 0f || faces.length == 0) return false;
-        if (browTex == 0) browTex = GlUtil.createMipmappedTexture(BrowTexture.create(), BrowTexture.SIZE);
-        return drawMeshMap(browTex, browMap, Math.max(16, inW / 2), Math.max(16, inH / 2));
     }
 
     /** Retouch regions (under-eye, eye openings, highlight, folds) on the tracked mesh. */
@@ -1773,14 +1777,12 @@ public final class BeautyRenderer {
         overlay.release();
         makeup.release();
         regions.release();
-        browMap.release();
         GlUtil.deleteTexture(regionTex);
         GlUtil.deleteTexture(makeupTex);
-        GlUtil.deleteTexture(browTex);
         GlUtil.deleteTexture(lutTex);
         stickers.release();
         if (meshIbo != 0) GLES20.glDeleteBuffers(1, new int[]{meshIbo}, 0);
-        makeupTex = regionTex = browTex = lutTex = meshIbo = 0;
+        makeupTex = regionTex = lutTex = meshIbo = 0;
         lutKey = null;
         lutParams = null;
         lutRequested = null;

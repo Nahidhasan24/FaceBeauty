@@ -40,7 +40,7 @@ val mine = HeroFilter.EID_GLAM.params().noseSet(0.3f).apply { lipColor = 0xFFC62
 
 ## Makeup looks
 
-Ready-made makeup: lips, gloss, blush, eyeshadow, eyeliner, lashes, lenses and brows together, with one strength. Unlike a hero filter, a `MakeupLook` owns only those makeup fields, so it goes on top of the user's skin, reshape and filter instead of replacing them. They are the live panel's Makeup tab.
+Ready-made makeup: lips, gloss, blush, eyeshadow, eyeliner, lashes and lenses together, with one strength. Unlike a hero filter, a `MakeupLook` owns only those makeup fields, so it goes on top of the user's skin, reshape and filter instead of replacing them. They are the live panel's Makeup tab.
 
 | `MakeupLook` | Look |
 |---|---|
@@ -53,8 +53,8 @@ Ready-made makeup: lips, gloss, blush, eyeshadow, eyeliner, lashes, lenses and b
 | `SMOKY` | Dark smoky lids, heavy liner and lashes, nude lips |
 | `BERRY` | Deep berry lips with matching cheeks and lids |
 | `BRIDAL` | Bengali bride: red lips, gold lids, heavy kajal and lashes |
-| `GROOMED` (men) | Groomed, filled brows, evened lip colour, warm cheek contour, a faint lash-line tightline. Reads as no makeup |
-| `SHARP` (men) | Bold black-brown brows, stronger contour and deeper-set, defined eyes |
+| `GROOMED` (men) | Evened lip colour, warm cheek contour, a faint lash-line tightline. Reads as no makeup |
+| `SHARP` (men) | Stronger contour and deeper-set, defined eyes |
 
 ```kotlin
 MakeupLook.PARTY.apply(p, 0.8f)          // party makeup at 80; skin, reshape and filter untouched
@@ -146,10 +146,9 @@ Reshaping is a smooth mesh warp computed on the GPU, with displacement capped so
 | `lipstick`, `lipColor` | A tint on the pixels that look like lip against the nearby skin: the lip's own shading is kept and the hue becomes the lipstick's; the open mouth and teeth are excluded. Lips whose colour is very close to the skin fall back to the tracked lip shape |
 | `lipGloss` | Boosts the lip's own highlights (with lipstick) |
 | `blush`, `blushColor` | Cheek-apple blush swept toward the temples, on skin only |
-| `brows`, `browColor` | Fills sparse brows and defines the shape with a soft powder (denser along the lower edge, feathered tail); real hairs stay visible and the powder lands only where the frame shows brow hair. Palette `BeautyCatalog.BROW_COLORS`: black-brown, dark brown (default), brown, soft brown, grey-black |
 | `teethWhiten` | Whitens teeth; tongue and gums untouched |
 
-Makeup is decided per pixel from each frame inside soft regions of MediaPipe's canonical face layout, drawn on the tracked 478-point face mesh. The landmarks only say roughly where the lips, lash line and brows are; the frame's own colours decide where the colour goes, so it stays on the real lips and lash line when tracking is a few pixels off or a frame or two late. It follows expressions and head turns, and the far side of the face is culled when you turn.
+Makeup is decided per pixel from each frame inside soft regions of MediaPipe's canonical face layout, drawn on the tracked 478-point face mesh. The landmarks only say roughly where the lips, lash line and cheeks are; the frame's own colours decide where the colour goes, so it stays on the real lips and lash line when tracking is a few pixels off or a frame or two late. It follows expressions and head turns, and the far side of the face is culled when you turn.
 
 ## Filters (colour looks)
 

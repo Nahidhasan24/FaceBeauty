@@ -17,6 +17,7 @@ object TestLooks {
         "default" to { BeautyCatalog.liveDefaults() },
         "tan" to { live { item("live_tan", 1f) } },
         "acne" to { live { item("live_blemish", 1f) } },
+        "smooth_whiten" to { live { item("live_smooth", 1f); item(BeautyCatalog.LIVE_WHITEN, 1f) } },
         "bright+" to { live { item("live_brightness", 0.6f) } },
         "bright-" to { live { item("live_brightness", -0.6f) } },
         "contrast+" to { live { item("live_contrast", 0.7f) } },
@@ -25,8 +26,6 @@ object TestLooks {
         "sat-" to { live { item("live_saturation", -1f) } },
         "warm+" to { live { item("live_warmth", 0.8f) } },
         "warm-" to { live { item("live_warmth", -0.8f) } },
-        "brows" to { live { item("live_brows", 1f) } },
-        "brows_half" to { live { item("live_brows", 0.5f) } },
         "brow_up" to { live { item("live_brow_lift", 1f) } },
         "brow_down" to { live { item("live_brow_lift", -1f) } },
     ).apply {
@@ -35,10 +34,10 @@ object TestLooks {
     }
 
     private val groups: Map<String, List<String>> = mapOf(
-        "skin" to listOf("default", "tan", "acne"),
+        "skin" to listOf("default", "tan", "acne", "smooth_whiten"),
         "image" to listOf("bright+", "bright-", "contrast+", "contrast-", "sat+", "sat-", "warm+", "warm-"),
         "makeup" to MakeupLook.values().map { it.id },
-        "brows" to listOf("brows", "brows_half", "brow_up", "brow_down"),
+        "brows" to listOf("brow_up", "brow_down"),
         "stickers" to Stickers.all().map { "sticker_${it.id}" },
         "all" to looks.keys.toList(),
     )
