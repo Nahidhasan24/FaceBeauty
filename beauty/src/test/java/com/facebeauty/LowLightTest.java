@@ -53,7 +53,10 @@ public class LowLightTest {
         assertTrue(vs.contains("#ifndef NO_VTF"));
         int a = vs.indexOf("#ifndef NO_VTF"), b = vs.indexOf("#endif", a);
         assertTrue(vs.substring(a, b).contains("uniform sampler2D uMean;"));
-        assertEquals(1, count(vs, "uniform sampler2D "));
+        // One vertex sampler; with LIP_MEM a second, the frame memory, on the unit the fragment
+        // shader already uses for it.
+        assertEquals(1, count(LipMemoryTest.withoutLipMemory(vs), "uniform sampler2D "));
+        assertEquals(2, count(vs, "uniform sampler2D "));
         // 2 x MAX_OPS warp vectors + 4 placement uniforms + uRef[3] + uLow inside 128 vertex vectors.
         assertTrue(2 * Shaders.MAX_OPS + 4 + 3 + 1 <= 128);
         assertTrue(vs.contains("uniform vec4 uRef[3];"));

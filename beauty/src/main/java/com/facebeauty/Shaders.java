@@ -115,12 +115,67 @@ final class Shaders {
      * vertical BLUR_FS pass finishes it). Stored x4 to use the 8-bit range well. This is the
      * "how much detail is here" signal the guided filter uses to keep edges.
      */
+    /** Range of the light memory's stored warmth (log red/blue), see {@link #LIP_MEMORY_FS}. */
+    static final float WARMTH_LO = -1f;
+    static final float WARMTH_SPAN = 4f;
+    /** Time constant of the light memory (s): white balance settles like a camera's, no flicker. */
+    static final float LIGHT_TAU_S = 1.0f;
+    /**
+     * Time constant of the skin's warmth in the light memory (s): one person's skin under one
+     * light does not change, while hands, a cup or a brush often cover a skin ref for a moment.
+     */
+    static final float SKIN_TAU_S = 3.0f;
+
+    /**
+     * Light statistics shared by COMPOSITE_VS and LIP_MEMORY_FS (needs uMean, uRef[3], LUMA and
+     * refAt): the scene colour (3x3 grid), warmth (log red/blue) and face 0's skin.
+     */
+    private static final String LIGHT_STATS = ""
+            // Scene colour: the mean of a 3x3 grid over the frame.
+            + "vec3 sceneColor() {\n"
+            + "  vec3 s = vec3(0.0);\n"
+            + "  for (int i = 0; i < 3; i++) {\n"
+            + "    for (int j = 0; j < 3; j++) {\n"
+            + "      s += refAt(vec2(float(i) + 0.5, float(j) + 0.5) / 3.0);\n"
+            + "    }\n"
+            + "  }\n"
+            + "  return s / 9.0;\n"
+            + "}\n"
+            + "float warmth(vec3 c) { return log((c.r + 0.004) / (c.b + 0.004)); }\n"
+            // Face 0's skin: fl = brightness, the mean of the five refs without the darkest and the
+            // brightest (a beard, a fringe or a specular spot on one of them does not count); the
+            // colour returned is that of the refs near that brightness.
+            + "vec3 skinStats(out float fl) {\n"
+            + "  vec3 k0 = refAt(uRef[0].xy);\n"
+            + "  vec3 k1 = refAt(uRef[0].zw);\n"
+            + "  vec3 k2 = refAt(uRef[1].xy);\n"
+            + "  vec3 k3 = refAt(uRef[1].zw);\n"
+            + "  vec3 k4 = refAt(uRef[2].xy);\n"
+            + "  vec4 l = vec4(dot(k0, LUMA), dot(k1, LUMA), dot(k2, LUMA), dot(k3, LUMA));\n"
+            + "  float l4 = dot(k4, LUMA);\n"
+            + "  float lmin = min(min(min(l.x, l.y), min(l.z, l.w)), l4);\n"
+            + "  float lmax = max(max(max(l.x, l.y), max(l.z, l.w)), l4);\n"
+            + "  fl = (dot(l, vec4(1.0)) + l4 - lmin - lmax) / 3.0;\n"
+            + "  vec3 kw = vec3(1.0) - smoothstep(vec3(0.03), vec3(0.12), abs(vec3(l.x, l.y, l.z) - fl)) + 0.01;\n"
+            + "  vec2 kv = vec2(1.0) - smoothstep(vec2(0.03), vec2(0.12), abs(vec2(l.w, l4) - fl)) + 0.01;\n"
+            + "  return (k0 * kw.x + k1 * kw.y + k2 * kw.z + k3 * kv.x + k4 * kv.y) / (kw.x + kw.y + kw.z + kv.x + kv.y);\n"
+            + "}\n"
+            // Warmth stored in two 8-bit channels (16 bits: slow settling must not stall on rounding).
+            + "vec2 encWarmth(float w) {\n"
+            + "  float v = clamp((w - (" + WARMTH_LO + ")) / " + WARMTH_SPAN + ", 0.0, 1.0) * 255.0;\n"
+            + "  float hi = floor(v);\n"
+            + "  return vec2(hi / 255.0, v - hi);\n"
+            + "}\n"
+            + "float decWarmth(vec2 e) { return (floor(e.x * 255.0 + 0.5) + e.y) / 255.0 * " + WARMTH_SPAN + " + (" + WARMTH_LO + "); }\n";
+
     /** Range of the lip memory's stored chroma difference (each way), see {@link #LIP_MEMORY_FS}. */
     static final float LIP_MEM_RANGE = 0.4f;
 
     /**
-     * Lip memory, one texel per face (drawn into a MAX_BODY x 1 target, ping-pong with
-     * {@code uPrev}): rg = how this face's lips differ in chroma from the skin around the mouth,
+     * Frame memory, drawn into a (MAX_BODY + 1) x 1 target, ping-pong with {@code uPrev}. The
+     * last texel is the light memory: the scene's and face 0's skin warmth (log red/blue, 16 bits
+     * each, see LIGHT_STATS), settled over LIGHT_TAU_S, for COMPOSITE_VS's warm-light white balance.
+     * The others are the lip memory, one texel per face: rg = how this face's lips differ in chroma from the skin around the mouth,
      * divided by the skin's luma (so it holds as the light dims), 0.5 = none; b = how much it can
      * be trusted (0-1); a = how long the frame has disagreed with it (0-1). It learns only from
      * frames where the lips clearly differ from the skin, so a hand over the mouth (lip and skin
@@ -132,6 +187,8 @@ final class Shaders {
             + "#define RANGE " + LIP_MEM_RANGE + "\n"
             + "uniform sampler2D uMean;\n"
             + "uniform sampler2D uPrev;\n"
+            + "uniform vec4 uRef[3];\n"  // face 0 skin refs, as COMPOSITE_VS
+            + "uniform vec4 uLight;\n"   // light texel: x = scene settling rate, y = 1: start over, z = 1: a face is there, w = skin settling rate
             + "uniform vec4 uMkFace[MAX_BODY];\n"
             + "uniform vec4 uMkLip[MAX_BODY];\n"
             + "uniform vec4 uMkSkin[MAX_BODY];\n"
@@ -139,8 +196,55 @@ final class Shaders {
             + "varying vec2 vUv;\n"
             + "const vec3 LUMA = vec3(0.299, 0.587, 0.114);\n"
             + "vec2 chroma(vec3 c) { return vec2(dot(c, vec3(-0.168736, -0.331264, 0.5)), dot(c, vec3(0.5, -0.418688, -0.081312))); }\n"
+            + "vec3 refAt(vec2 uv) { return texture2D(uMean, uv).rgb; }\n"
+            + LIGHT_STATS
+            // The scene's warmth, robust to colourful things (a marigold garland, a pink curtain, a
+            // screen) moving through the frame: the 3x3 grid cells' warmths, sorted, the two warmest
+            // and the two coolest dropped, the middle five averaged weighted by brightness (near
+            // black cells say little). A plain mean followed them and the face's colour drifted.
+            + "float sceneWarmth() {\n"
+            + "  float w[9];\n"
+            + "  float y[9];\n"
+            + "  for (int i = 0; i < 3; i++) {\n"
+            + "    for (int j = 0; j < 3; j++) {\n"
+            + "      vec3 c = refAt(vec2(float(i) + 0.5, float(j) + 0.5) / 3.0);\n"
+            + "      w[i * 3 + j] = warmth(c);\n"
+            + "      y[i * 3 + j] = dot(c, LUMA) + 0.02;\n"
+            + "    }\n"
+            + "  }\n"
+            + "  for (int i = 0; i < 8; i++) {\n"
+            + "    for (int j = 0; j < 8; j++) {\n"
+            + "      if (j < 8 - i && w[j] > w[j + 1]) {\n"
+            + "        float t = w[j]; w[j] = w[j + 1]; w[j + 1] = t;\n"
+            + "        t = y[j]; y[j] = y[j + 1]; y[j + 1] = t;\n"
+            + "      }\n"
+            + "    }\n"
+            + "  }\n"
+            + "  float sw = 0.0;\n"
+            + "  float sy = 0.0;\n"
+            + "  for (int i = 2; i < 7; i++) {\n"
+            + "    sw += w[i] * y[i];\n"
+            + "    sy += y[i];\n"
+            + "  }\n"
+            + "  return sw / sy;\n"
+            + "}\n"
             + "void main() {\n"
-            + "  float fi = floor(vUv.x * float(MAX_BODY));\n"
+            + "  float fi = floor(vUv.x * float(MAX_BODY + 1));\n"
+            // Last texel: the scene's and the skin's warmth, settled over time (COMPOSITE_VS reads it).
+            + "  if (fi >= float(MAX_BODY)) {\n"
+            + "    float fl;\n"
+            + "    vec3 skc = skinStats(fl);\n"
+            + "    vec2 now = vec2(sceneWarmth(), warmth(skc));\n"
+            + "    vec4 pw = texture2D(uPrev, vUv);\n"
+            + "    vec2 w = vec2(decWarmth(pw.rg), decWarmth(pw.ba));\n"
+            // Starting over: take this frame as it is. Skin warmth "unknown" is the bottom of the
+            // range, which COMPOSITE_VS never reads as a cast; it is learnt at once when a face shows.
+            + "    if (uLight.y > 0.5) w = vec2(now.x, " + WARMTH_LO + ");\n"
+            + "    else w.x = mix(w.x, now.x, uLight.x);\n"
+            + "    if (uLight.z > 0.5) w.y = w.y <= " + (WARMTH_LO + 0.01f) + " ? now.y : mix(w.y, now.y, uLight.w);\n"
+            + "    gl_FragColor = vec4(encWarmth(w.x), encWarmth(w.y));\n"
+            + "    return;\n"
+            + "  }\n"
             + "  vec4 fa = uMkFace[0];\n"
             + "  vec4 fl = uMkLip[0];\n"
             + "  vec4 fs = uMkSkin[0];\n"
@@ -264,6 +368,7 @@ final class Shaders {
 
     static final String COMPOSITE_VS = ""
             + "#define MAX_OPS " + MAX_OPS + "\n"
+            + "#define MAX_BODY " + MAX_BODY + "\n"
             + "#define CAST_K " + CAST_K + "\n"
             + "#define CAST_T0 " + CAST_T0 + "\n"
             + "#define CAST_T1 " + CAST_T1 + "\n"
@@ -295,37 +400,22 @@ final class Shaders {
             + "uniform sampler2D uMean;\n"
             + "uniform vec4 uRef[3];\n" // face 0 skin refs (uv): cheeks; forehead; chin, -, presence
             + "uniform vec4 uLow;\n"    // x = low-light lift amount, y = warm-cast correction amount
+            + "#ifdef LIP_MEM\n"
+            + "uniform sampler2D uLipMem;\n" // LIP_MEMORY_FS output; texel MAX_BODY = settled warmth
+            + "#endif\n"
             + "const vec3 LUMA = vec3(0.299, 0.587, 0.114);\n"
             + "vec3 refAt(vec2 uv) { return texture2D(uMean, uv).rgb; }\n"
-            // Scene colour: the mean of a 3x3 grid over the frame.
-            + "vec3 sceneColor() {\n"
-            + "  vec3 s = vec3(0.0);\n"
-            + "  for (int i = 0; i < 3; i++) {\n"
-            + "    for (int j = 0; j < 3; j++) {\n"
-            + "      s += refAt(vec2(float(i) + 0.5, float(j) + 0.5) / 3.0);\n"
-            + "    }\n"
-            + "  }\n"
-            + "  return s / 9.0;\n"
-            + "}\n"
-            + "float warmth(vec3 c) { return log((c.r + 0.004) / (c.b + 0.004)); }\n"
+            + LIGHT_STATS
             + "void lowLight(vec3 sc) {\n"
             + "  float sl = dot(sc, LUMA);\n"
-            + "  vec3 k0 = refAt(uRef[0].xy);\n"
-            + "  vec3 k1 = refAt(uRef[0].zw);\n"
-            + "  vec3 k2 = refAt(uRef[1].xy);\n"
-            + "  vec3 k3 = refAt(uRef[1].zw);\n"
-            + "  vec3 k4 = refAt(uRef[2].xy);\n"
-            + "  vec4 l = vec4(dot(k0, LUMA), dot(k1, LUMA), dot(k2, LUMA), dot(k3, LUMA));\n"
-            + "  float l4 = dot(k4, LUMA);\n"
-            // Skin brightness: mean of the five refs without the darkest and the brightest (a beard,
-            // a fringe or a specular spot on one of them does not count).
-            + "  float lmin = min(min(min(l.x, l.y), min(l.z, l.w)), l4);\n"
-            + "  float lmax = max(max(max(l.x, l.y), max(l.z, l.w)), l4);\n"
-            + "  float fl = (dot(l, vec4(1.0)) + l4 - lmin - lmax) / 3.0;\n"
+            + "  float fl;\n"
+            + "  vec3 skc = skinStats(fl);\n"
             // Dim room = the face AND the scene are dark (dark skin in a bright room is not).
             + "  float dim = smoothstep(0.46, 0.26, fl) * smoothstep(0.48, 0.30, sl) * uRef[2].w;\n"
             + "  float g = mix(1.0, clamp(0.42 / max(fl, 0.05), 1.0, 1.6), dim * uLow.x);\n"
             + "  vLow = vec4(g, dim, fl, dim * uLow.x);\n"
+            + "}\n"
+            + "#ifdef LIP_MEM\n"
             // Warm cast (tungsten, yellow bulbs): the warmth (log red/blue) of the scene plus that of
             // the face's skin (the refs near the trimmed brightness: a beard or a highlight does not
             // count), the skin's capped at the scene's + CAST_D so warm skin (olive, golden, brown) in
@@ -334,18 +424,25 @@ final class Shaders {
             // direction a tungsten bulb shifts skin, scaled so the skin keeps its brightness. The
             // skin takes more of it than the frame (w = its share), but is never made cooler than
             // natural skin is under neutral light (CAST_FLOOR): brown skin does not turn grey or pink.
-            + "  vec3 kw = vec3(1.0) - smoothstep(vec3(0.03), vec3(0.12), abs(vec3(l.x, l.y, l.z) - fl)) + 0.01;\n"
-            + "  vec2 kv = vec2(1.0) - smoothstep(vec2(0.03), vec2(0.12), abs(vec2(l.w, l4) - fl)) + 0.01;\n"
-            + "  vec3 skc = (k0 * kw.x + k1 * kw.y + k2 * kw.z + k3 * kv.x + k4 * kv.y) / (kw.x + kw.y + kw.z + kv.x + kv.y);\n"
-            + "  float ws = warmth(sc);\n"
-            + "  float wk = warmth(skc);\n"
+            // The warmths come settled over time from the light memory (LIP_MEMORY_FS): measured
+            // fresh each frame they jump as hands or bright objects cross the grid, and the face's
+            // colour would pump. The memory keeps the skin's warmth while the face is briefly lost,
+            // so the correction holds instead of switching off and on; its brightness is kept for
+            // a typical skin colour (not this frame's refs, which come and go with the face).
+            // Without the memory (8 texture units) the cast is off (uLow.y = 0).
+            + "void warmCast() {\n"
+            + "  vec4 lm = texture2D(uLipMem, vec2((float(MAX_BODY) + 0.5) / float(MAX_BODY + 1), 0.5));\n"
+            + "  float ws = decWarmth(lm.rg);\n"
+            + "  float wk = decWarmth(lm.ba);\n"
             + "  float sw = ws + min(wk, ws + CAST_D);\n"
             + "  float t = CAST_K * (sw - CAST_S0) * smoothstep(CAST_T0, CAST_T1, sw);\n"
-            + "  t = min(t, CAST_MAX) * uRef[2].w * uLow.y;\n"
+            + "  t = min(t, CAST_MAX) * uLow.y;\n"
             + "  float ts = min(CAST_SKIN * t, max(wk - CAST_FLOOR, 0.0));\n"
             + "  vec3 gn = exp(vec3(-0.3, 0.0, 0.7) * t);\n"
+            + "  vec3 skc = vec3(0.78, 0.58, 0.48);\n"
             + "  vCast = vec4(gn * (dot(skc, LUMA) / max(dot(skc * gn, LUMA), 0.01)), ts / max(t, 0.001));\n"
             + "}\n"
+            + "#endif\n"
             + "#endif\n"
             + "void main() {\n"
             + "  vLow = vec4(1.0, 0.0, 0.0, 0.0);\n"
@@ -355,6 +452,9 @@ final class Shaders {
             + "  vec3 sc = sceneColor();\n"
             + "  vScene = smoothstep(0.40, 0.22, dot(sc, LUMA));\n"
             + "  if (uRef[2].w > 0.0) lowLight(sc);\n"
+            + "#ifdef LIP_MEM\n"
+            + "  if (uLow.y > 0.0) warmCast();\n"
+            + "#endif\n"
             + "#endif\n"
             + "  vec2 q = aPos * uWarpSize;\n"
             + "  for (int i = 0; i < MAX_OPS; i++) {\n"
@@ -867,7 +967,7 @@ final class Shaders {
             // knows how this face's lips differ from its skin from frames where they showed; a
             // pixel with skin-like colour where lip colour is expected (a finger) gets no colour.
             + "#ifdef LIP_MEM\n"
-            + "      vec4 mem = texture2D(uLipMem, vec2((fi + 0.5) / float(MAX_BODY), 0.5));\n"
+            + "      vec4 mem = texture2D(uLipMem, vec2((fi + 0.5) / float(MAX_BODY + 1), 0.5));\n"
             + "      vec2 dm = (mem.rg - 0.5) * (2.0 * LIP_MEM_RANGE);\n"
             + "      float use = mem.b * smoothstep(0.03, 0.07, length(dm));\n"
             + "      if (use > 0.0 && a > 0.002) {\n"

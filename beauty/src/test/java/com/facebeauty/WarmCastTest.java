@@ -85,7 +85,10 @@ public class WarmCastTest {
         String fs = Shaders.COMPOSITE_FS;
         assertTrue(vs.contains("float sw = ws + min(wk, ws + CAST_D);"));
         assertTrue(vs.contains("float t = CAST_K * (sw - CAST_S0) * smoothstep(CAST_T0, CAST_T1, sw);"));
-        assertTrue(vs.contains("t = min(t, CAST_MAX) * uRef[2].w * uLow.y;"));
+        assertTrue(vs.contains("t = min(t, CAST_MAX) * uLow.y;"));
+        // Settled warmths from the light memory, not this frame's; on with or without a face.
+        assertTrue(vs.contains("if (uLow.y > 0.0) warmCast();"));
+        assertTrue(vs.contains("float ws = decWarmth(lm.rg);"));
         assertTrue(vs.contains("float ts = min(CAST_SKIN * t, max(wk - CAST_FLOOR, 0.0));"));
         assertTrue(vs.contains("#define CAST_FLOOR " + Shaders.CAST_FLOOR + "\n"));
         assertTrue(fs.contains("#define CAST_FRAME " + Shaders.CAST_FRAME + "\n"));
@@ -97,9 +100,12 @@ public class WarmCastTest {
         int none = vs.indexOf("vCast = vec4(1.0);", main);
         assertTrue(none > main && none < vs.indexOf("#ifndef NO_VTF", main));
         assertTrue(fs.contains("if (vCast.b > 1.0001) {"));
-        // No new sampler or uniform: the scene grid and skin refs are the dim-room ones.
-        assertEquals(1, count(vs, "uniform sampler2D "));
-        assertEquals(9, count(vs, "uniform "));
+        // No new sampler or uniform: the scene grid and skin refs are the dim-room ones; with
+        // LIP_MEM the settled warmth comes from the frame memory (the fragment shader's unit).
+        String plain = LipMemoryTest.withoutLipMemory(vs);
+        assertEquals(1, count(plain, "uniform sampler2D "));
+        assertEquals(9, count(plain, "uniform "));
+        assertEquals(10, count(vs, "uniform "));
         assertFalse(fs.contains("uniform vec4 uLow;"));
     }
 

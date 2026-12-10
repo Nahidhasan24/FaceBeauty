@@ -115,9 +115,15 @@ public final class BeautyRenderer {
     private final Fbo[] lipMem = {new Fbo(), new Fbo()};
     private int lipMemCur;
     private boolean lipMemStale = true;
+    /** The light texel must start over (no face or no cast correction last frame). */
+    private boolean lightStale = true;
+    /** The frame memory was drawn this frame (bind it, else texture 0: nothing remembered). */
+    private boolean frameMemReady;
+    private long lastMemNs;
     private GlProgram lipMemProg;
     private int lipMemUnits = -1;
     private final float[] lipMemState = new float[MAX_FACES * 4];
+    private static final int MEM_WIDTH = MAX_FACES + 1;
     private static final int LIP_MEM_UNIT = 8;
     private FloatBuffer quad;
     private int gridVbo;
@@ -361,6 +367,8 @@ public final class BeautyRenderer {
         presentProg = new GlProgram(Shaders.PRESENT_VS, Shaders.PRESENT_FS);
         lipMemProg = new GlProgram(Shaders.QUAD_VS, Shaders.LIP_MEMORY_FS);
         lipMem[0].framebuffer = lipMem[1].framebuffer = 0;
+        lightStale = true;
+        lastMemNs = 0;
         lipMemStale = true;
         quad = GlUtil.floatBuffer(new float[]{0, 0, 1, 0, 0, 1, 1, 1});
         tmp.framebuffer = mean.framebuffer = dev.framebuffer = mask.framebuffer = detect.framebuffer = 0;
@@ -424,7 +432,7 @@ public final class BeautyRenderer {
         statSpread = spread;
         if (timer != null) timer.mark("stats");
         drawStatistics(texture, target, v, texMatrix, spread, p.smoothing > 0f);
-        updateLipMemory(p);
+        updateFrameMemory(p, now);
         if (timer != null) timer.mark("output");
         drawOutput(texture, target, v, texMatrix, inW, inH, p, out, now);
         if (timer != null) timer.end();
@@ -1224,23 +1232,31 @@ public final class BeautyRenderer {
     }
 
     /**
-     * One step of the lip memory (after the statistics pass, which it reads): while lipstick is
-     * on and a face is there. Any frame without it makes the memory start over, so it never
-     * carries one person's lips to the next face or across a cut.
+     * One step of the frame memory (after the statistics pass, which it reads): the lip memory
+     * while lipstick is on and a face is there, the light memory while the warm-light correction
+     * is on (without a face it follows the scene and keeps the skin's last warmth, so a briefly
+     * lost face does not switch the correction off and on). A frame without lipstick or a face
+     * makes the lip memory start over, so it never carries one person's lips to the next face.
      */
-    private void updateLipMemory(BeautyParams p) {
+    private void updateFrameMemory(BeautyParams p, long now) {
+        frameMemReady = false;
         if (!lipMemSupported()) return;
-        if (clamp01(p.lipstick) <= 0f || presence <= 0f || bodyCount == 0) {
-            lipMemStale = true;
-            return;
-        }
+        boolean lips = clamp01(p.lipstick) > 0f;
+        boolean cast = skinLook(p, look)[LOOK_CAST] > 0f;
+        float dt = lastMemNs == 0 ? 0f : Math.min(1f, (now - lastMemNs) / 1e9f);
+        lastMemNs = now;
+        boolean face = presence > 0f && bodyCount > 0;
+        if (!face) lipMemStale = true;
+        if (!cast) lightStale = true;
+        if (!(lips && face) && !cast) return;
+        if (!lips) lipMemStale = true;
         for (int i = 0; i < MAX_FACES; i++) {
             lipMemState[4 * i] = i < bodyCount ? precise : 0f;
-            lipMemState[4 * i + 1] = lipMemStale || i >= bodyCount ? 1f : 0f;
+            lipMemState[4 * i + 1] = !lips || !face || lipMemStale || i >= bodyCount ? 1f : 0f;
         }
         Fbo src = lipMem[lipMemCur], dst = lipMem[lipMemCur ^ 1];
-        src.ensure(MAX_FACES, 1);
-        dst.ensure(MAX_FACES, 1);
+        src.ensure(MEM_WIDTH, 1);
+        dst.ensure(MEM_WIDTH, 1);
         dst.bind();
         lipMemProg.use();
         lipMemProg.setMat4("uTexMatrix", identity);
@@ -1253,9 +1269,19 @@ public final class BeautyRenderer {
         lipMemProg.set4fv("uMkLip[0]", mkLip, MAX_FACES);
         lipMemProg.set4fv("uMkSkin[0]", mkSkin, MAX_FACES);
         lipMemProg.set4fv("uState[0]", lipMemState, MAX_FACES);
+        lipMemProg.set4fv("uRef[0]", faceRef, 3);
+        lipMemProg.set4f("uLight", lightRate(dt, Shaders.LIGHT_TAU_S), lightStale ? 1f : 0f, face ? 1f : 0f,
+                lightRate(dt, Shaders.SKIN_TAU_S));
         drawQuad();
         lipMemCur ^= 1;
-        lipMemStale = false;
+        lipMemStale = !(lips && face);
+        lightStale = !cast;
+        frameMemReady = true;
+    }
+
+    /** Share of the way the light memory moves toward this frame's light in {@code dtSeconds}. */
+    static float lightRate(float dtSeconds, float tauSeconds) {
+        return 1f - (float) Math.exp(-Math.max(0f, dtSeconds) / tauSeconds);
     }
 
     private void blur(int texture, float sx, float sy) {
@@ -1396,7 +1422,8 @@ public final class BeautyRenderer {
             vertexTextures = n[0] > 0 ? 1 : 0;
         }
         GlProgram prog = program(compProg, v,
-                vertexTextures > 0 ? Shaders.COMPOSITE_VS : "#define NO_VTF\n" + Shaders.COMPOSITE_VS,
+                vertexTextures == 0 ? "#define NO_VTF\n" + Shaders.COMPOSITE_VS
+                        : lipMemSupported() ? "#define LIP_MEM\n" + Shaders.COMPOSITE_VS : Shaders.COMPOSITE_VS,
                 lipMemSupported()
                         ? "#define LIP_MEM\n#define LIP_MEM_RANGE " + Shaders.LIP_MEM_RANGE + "\n" + Shaders.COMPOSITE_FS
                         : Shaders.COMPOSITE_FS);
@@ -1430,7 +1457,8 @@ public final class BeautyRenderer {
         prog.set4f("uWide", 1.5f * statSpread / mean.width, 1.5f * statSpread / mean.height,
                 lk[LOOK_WIDE], lk[LOOK_CHROMA]);
         prog.set4fv("uRef[0]", faceRef, 3);
-        prog.set4f("uLow", lk[LOOK_LOW_LIFT], lk[LOOK_CAST], 0f, 0f);
+        // The warm-light correction needs the light memory (settled warmth): without it, off.
+        prog.set4f("uLow", lk[LOOK_LOW_LIFT], lipMemSupported() ? lk[LOOK_CAST] : 0f, 0f, 0f);
         prog.set1f("uSharpen", clamp01(p.sharpen));
         prog.set1f("uFaceClarity", lk[LOOK_CLARITY]);
         prog.set1f("uWhiteLift", lk[LOOK_LIFT]);
@@ -1457,7 +1485,7 @@ public final class BeautyRenderer {
         prog.set4fv("uMkSkin[0]", mkSkin, bodyCount);
         prog.set4fv("uMkBrow[0]", mkBrow, bodyCount);
         if (lipMemSupported()) {
-            bindTexture(LIP_MEM_UNIT, GLES20.GL_TEXTURE_2D, lipMemStale ? 0 : lipMem[lipMemCur].texture);
+            bindTexture(LIP_MEM_UNIT, GLES20.GL_TEXTURE_2D, frameMemReady ? lipMem[lipMemCur].texture : 0);
             prog.set1i("uLipMem", LIP_MEM_UNIT);
         }
         float blemish = clamp01(p.blemish);
