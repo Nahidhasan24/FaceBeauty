@@ -750,9 +750,19 @@ final class Shaders {
             // Warm light: white balance over the frame (some of the room's warmth stays), more of it on
             // skin anywhere (face, neck, hands: no seam between them); near-white highlights stay neutral.
             + "  if (vCast.b > 1.0001) {\n"
-            + "    float cw = mix(CAST_FRAME, vCast.w, max(tone, skinProb(c)));\n"
+            + "    float sk = max(tone, skinProb(c));\n"
+            + "    float cw = mix(CAST_FRAME, vCast.w, sk);\n"
             + "    cw *= 1.0 - smoothstep(0.8, 1.0, min(min(c.r, c.g), c.b));\n"
+            + "    vec3 c0 = c;\n"
             + "    c *= mix(vec3(1.0), vCast.rgb, cw);\n"
+            // Off the face, never past neutral: a warm pixel is brought at most to grey, one that was
+            // not warm keeps its own red/blue balance (surfaces the bulb lit less, a pale sky, must
+            // not turn blue). The face and neck (landmark masks, not the colour test: a pale warm
+            // wall looks like skin) take the full correction.
+            + "    vec3 cn = c;\n"
+            + "    cn.b = min(cn.b, max(cn.r, c0.b));\n"
+            + "    cn.r = max(cn.r, min(c0.r, cn.b));\n"
+            + "    c = mix(cn, c, tone);\n"
             + "  }\n"
             // 3a. Dim room: an exposure lift on the face and neck (not the noisy, unsmoothed rest of the
             // frame), on a curve that keeps white white and black black; the skin was smoothed above,
