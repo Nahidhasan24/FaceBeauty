@@ -15,10 +15,17 @@ public class WarmCastTest {
 
     /** {t, ts}: the cast taken out of the frame (log red/blue) and the amount skin takes. */
     private static float[] cast(float ws, float wk) {
+        return cast(ws, wk, Shaders.WARMTH_LO);
+    }
+
+    /** As above, with the natural skin warmth wn the light memory learnt (WARMTH_LO: none yet). */
+    private static float[] cast(float ws, float wk, float wn) {
+        float fl0 = wn > Shaders.WARMTH_LO + 0.01f
+                ? Math.max(Shaders.CAST_FLOOR_MIN, Math.min(wn, Shaders.CAST_FLOOR)) : Shaders.CAST_FLOOR;
         float sw = ws + Math.min(wk, ws + Shaders.CAST_D);
         float t = Shaders.CAST_K * (sw - Shaders.CAST_S0) * smoothstep(Shaders.CAST_T0, Shaders.CAST_T1, sw);
         t = Math.min(t, Shaders.CAST_MAX);
-        float ts = Math.min(Shaders.CAST_SKIN * t, Math.max(wk - Shaders.CAST_FLOOR, 0f));
+        float ts = Math.min(Shaders.CAST_SKIN * t, Math.max(wk - fl0, 0f));
         return new float[] {t, ts};
     }
 
@@ -80,6 +87,38 @@ public class WarmCastTest {
     }
 
     @Test
+    public void lightSkinSeenInNeutralLightLosesTheWholeCast() {
+        // bd_woman: 0.39 in good light; the same frames in a dark warm room read 1.21 (scene 2.04).
+        float before = 1.21f - cast(2.04f, 1.21f)[1];
+        float after = 1.21f - cast(2.04f, 1.21f, 0.39f)[1];
+        assertEquals(Shaders.CAST_FLOOR, before, 1e-5f);
+        assertEquals(0.39f, after, 1e-5f);
+        // Dim warm (0.83 under the bulb): all the way back too.
+        assertEquals(0.39f, 0.83f - cast(1.25f, 0.83f, 0.39f)[1], 1e-5f);
+        // The memory only ever lowers the floor: brown skin's own 0.6 keeps the usual one...
+        assertEquals(cast(1.42f, 1.36f)[1], cast(1.42f, 1.36f, 0.6f)[1], 0f);
+        // ...and a face learnt under a cool screen is not taken below CAST_FLOOR_MIN.
+        assertEquals(Shaders.CAST_FLOOR_MIN, 1.0f - cast(2.04f, 1.0f, -0.2f)[1], 1e-5f);
+        // No cast, no change, whatever was learnt.
+        assertEquals(0f, cast(0.22f, 0.25f, 0.25f)[1], 0f);
+        assertTrue(Shaders.CAST_FLOOR_MIN < Shaders.CAST_FLOOR);
+    }
+
+    @Test
+    public void naturalWarmthIsLearntOnlyInNeutralLight() {
+        String m = Shaders.LIP_MEMORY_FS;
+        // From the settled light texel; not under a cast, a cool screen, or on a dark face.
+        assertTrue(m.contains("float learn = smoothstep(" + Shaders.CAST_T0 + ", " + (Shaders.CAST_T0 - 0.3f) + ", sw)"));
+        assertTrue(m.contains("* smoothstep(-0.1, 0.05, ws) * smoothstep(0.25, 0.35, fl)"));
+        // Forgotten after NATURAL_FORGET_S without a face (the next face may be someone else),
+        // and on a fresh start.
+        assertTrue(m.contains("gone = min(1.0, gone + uForget);"));
+        assertTrue(m.contains("uniform float uForget;"));
+        assertTrue(Shaders.COMPOSITE_VS.contains(
+                "float fl0 = wn > " + (Shaders.WARMTH_LO + 0.01f) + " ? clamp(wn, CAST_FLOOR_MIN, CAST_FLOOR) : CAST_FLOOR;"));
+    }
+
+    @Test
     public void shaderMatchesTheMirrorAndStaysWithinGles2() {
         String vs = Shaders.COMPOSITE_VS;
         String fs = Shaders.COMPOSITE_FS;
@@ -89,7 +128,8 @@ public class WarmCastTest {
         // Settled warmths from the light memory, not this frame's; on with or without a face.
         assertTrue(vs.contains("if (uLow.y > 0.0) warmCast();"));
         assertTrue(vs.contains("float ws = decWarmth(lm.rg);"));
-        assertTrue(vs.contains("float ts = min(CAST_SKIN * t, max(wk - CAST_FLOOR, 0.0));"));
+        assertTrue(vs.contains("float ts = min(CAST_SKIN * t, max(wk - fl0, 0.0));"));
+        assertTrue(vs.contains("#define CAST_FLOOR_MIN " + Shaders.CAST_FLOOR_MIN + "\n"));
         assertTrue(vs.contains("#define CAST_FLOOR " + Shaders.CAST_FLOOR + "\n"));
         assertTrue(fs.contains("#define CAST_FRAME " + Shaders.CAST_FRAME + "\n"));
         // Both stages agree on the varying; without vertex textures (NO_VTF) it stays "no cast",

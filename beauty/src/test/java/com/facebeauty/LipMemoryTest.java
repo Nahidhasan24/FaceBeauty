@@ -48,11 +48,16 @@ public class LipMemoryTest {
 
     @Test
     public void lightTexelIsTheLastOne() {
-        // The memory is MAX_BODY + 1 texels wide: lips per face, then the light.
-        assertTrue(Shaders.LIP_MEMORY_FS.contains("float fi = floor(vUv.x * float(MAX_BODY + 1));"));
+        // The memory is MAX_BODY + 2 texels wide: lips per face, the light, the natural skin warmth.
+        assertTrue(Shaders.LIP_MEMORY_FS.contains("float fi = floor(vUv.x * float(MAX_BODY + 2));"));
+        assertTrue(Shaders.LIP_MEMORY_FS.contains("if (fi > float(MAX_BODY) + 0.5) {"));
         assertTrue(Shaders.LIP_MEMORY_FS.contains("if (fi >= float(MAX_BODY)) {"));
-        assertTrue(Shaders.COMPOSITE_VS.contains("texture2D(uLipMem, vec2((float(MAX_BODY) + 0.5) / float(MAX_BODY + 1), 0.5))"));
-        assertTrue(Shaders.COMPOSITE_FS.contains("texture2D(uLipMem, vec2((fi + 0.5) / float(MAX_BODY + 1), 0.5))"));
+        assertTrue(Shaders.LIP_MEMORY_FS.indexOf("if (fi > float(MAX_BODY) + 0.5) {")
+                < Shaders.LIP_MEMORY_FS.indexOf("if (fi >= float(MAX_BODY)) {"));
+        assertTrue(Shaders.COMPOSITE_VS.contains("texture2D(uLipMem, vec2((float(MAX_BODY) + 0.5) / float(MAX_BODY + 2), 0.5))"));
+        assertTrue(Shaders.COMPOSITE_VS.contains("texture2D(uLipMem, vec2((float(MAX_BODY) + 1.5) / float(MAX_BODY + 2), 0.5))"));
+        assertTrue(Shaders.LIP_MEMORY_FS.contains("texture2D(uPrev, vec2((float(MAX_BODY) + 0.5) / float(MAX_BODY + 2), 0.5))"));
+        assertTrue(Shaders.COMPOSITE_FS.contains("texture2D(uLipMem, vec2((fi + 0.5) / float(MAX_BODY + 2), 0.5))"));
         // Both read the warmth through the same shared code, with the same skin refs.
         assertTrue(Shaders.LIP_MEMORY_FS.contains("vec3 skinStats(out float fl) {"));
         assertTrue(Shaders.COMPOSITE_VS.contains("vec3 skinStats(out float fl) {"));

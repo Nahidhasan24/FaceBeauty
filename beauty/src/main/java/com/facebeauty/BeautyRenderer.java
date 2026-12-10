@@ -123,7 +123,7 @@ public final class BeautyRenderer {
     private GlProgram lipMemProg;
     private int lipMemUnits = -1;
     private final float[] lipMemState = new float[MAX_FACES * 4];
-    private static final int MEM_WIDTH = MAX_FACES + 1;
+    private static final int MEM_WIDTH = MAX_FACES + 2;
     private static final int LIP_MEM_UNIT = 8;
     private FloatBuffer quad;
     private int gridVbo;
@@ -1272,6 +1272,7 @@ public final class BeautyRenderer {
         lipMemProg.set4fv("uRef[0]", faceRef, 3);
         lipMemProg.set4f("uLight", lightRate(dt, Shaders.LIGHT_TAU_S), lightStale ? 1f : 0f, face ? 1f : 0f,
                 lightRate(dt, Shaders.SKIN_TAU_S));
+        lipMemProg.set1f("uForget", dt / Shaders.NATURAL_FORGET_S);
         drawQuad();
         lipMemCur ^= 1;
         lipMemStale = !(lips && face);

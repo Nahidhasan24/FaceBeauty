@@ -125,6 +125,11 @@ final class Shaders {
      * light does not change, while hands, a cup or a brush often cover a skin ref for a moment.
      */
     static final float SKIN_TAU_S = 3.0f;
+    /**
+     * How long (s) the light memory keeps a person's natural skin warmth (learnt under neutral
+     * light) once no face is seen: after that the next face may be someone else.
+     */
+    static final float NATURAL_FORGET_S = 3.0f;
 
     /**
      * Light statistics shared by COMPOSITE_VS and LIP_MEMORY_FS (needs uMean, uRef[3], LUMA and
@@ -172,9 +177,12 @@ final class Shaders {
     static final float LIP_MEM_RANGE = 0.4f;
 
     /**
-     * Frame memory, drawn into a (MAX_BODY + 1) x 1 target, ping-pong with {@code uPrev}. The
-     * last texel is the light memory: the scene's and face 0's skin warmth (log red/blue, 16 bits
+     * Frame memory, drawn into a (MAX_BODY + 2) x 1 target, ping-pong with {@code uPrev}. Texel
+     * MAX_BODY is the light memory: the scene's and face 0's skin warmth (log red/blue, 16 bits
      * each, see LIGHT_STATS), settled over LIGHT_TAU_S, for COMPOSITE_VS's warm-light white balance.
+     * Texel MAX_BODY + 1 is face 0's natural skin warmth: rg = the settled skin warmth while the
+     * light is neutral and the face well lit (how warm this person's skin is without a cast; light
+     * skin is less warm than brown), b = how long no face has been seen (forgotten at 1).
      * The others are the lip memory, one texel per face: rg = how this face's lips differ in chroma from the skin around the mouth,
      * divided by the skin's luma (so it holds as the light dims), 0.5 = none; b = how much it can
      * be trusted (0-1); a = how long the frame has disagreed with it (0-1). It learns only from
@@ -189,6 +197,7 @@ final class Shaders {
             + "uniform sampler2D uPrev;\n"
             + "uniform vec4 uRef[3];\n"  // face 0 skin refs, as COMPOSITE_VS
             + "uniform vec4 uLight;\n"   // light texel: x = scene settling rate, y = 1: start over, z = 1: a face is there, w = skin settling rate
+            + "uniform float uForget;\n"  // natural skin texel: share of NATURAL_FORGET_S this frame took
             + "uniform vec4 uMkFace[MAX_BODY];\n"
             + "uniform vec4 uMkLip[MAX_BODY];\n"
             + "uniform vec4 uMkSkin[MAX_BODY];\n"
@@ -229,8 +238,39 @@ final class Shaders {
             + "  return sw / sy;\n"
             + "}\n"
             + "void main() {\n"
-            + "  float fi = floor(vUv.x * float(MAX_BODY + 1));\n"
-            // Last texel: the scene's and the skin's warmth, settled over time (COMPOSITE_VS reads it).
+            + "  float fi = floor(vUv.x * float(MAX_BODY + 2));\n"
+            // Last texel: face 0's natural skin warmth, learnt from the settled light texel (last
+            // frame's) only while the light is neutral (no cast, not a cool screen) and the face is
+            // well lit (a dark face reads warmer). COMPOSITE_VS lets the skin's correction go down to
+            // it instead of a fixed floor, so light skin loses all of a later warm cast.
+            + "  if (fi > float(MAX_BODY) + 0.5) {\n"
+            + "    vec4 pn = texture2D(uPrev, vUv);\n"
+            + "    float wn = decWarmth(pn.rg);\n"
+            + "    float gone = pn.b;\n"
+            + "    if (uLight.y > 0.5) {\n"
+            + "      wn = " + WARMTH_LO + ";\n"
+            + "      gone = 0.0;\n"
+            + "    } else if (uLight.z > 0.5) {\n"
+            + "      gone = 0.0;\n"
+            + "      vec4 pw = texture2D(uPrev, vec2((float(MAX_BODY) + 0.5) / float(MAX_BODY + 2), 0.5));\n"
+            + "      float ws = decWarmth(pw.rg);\n"
+            + "      float wk = decWarmth(pw.ba);\n"
+            + "      float fl;\n"
+            + "      skinStats(fl);\n"
+            + "      float sw = ws + min(wk, ws + " + Shaders.CAST_D + ");\n"
+            + "      float learn = smoothstep(" + Shaders.CAST_T0 + ", " + (Shaders.CAST_T0 - 0.3f) + ", sw)\n"
+            + "          * smoothstep(-0.1, 0.05, ws) * smoothstep(0.25, 0.35, fl)\n"
+            + "          * step(" + (WARMTH_LO + 0.01f) + ", wk);\n"
+            + "      if (wn <= " + (WARMTH_LO + 0.01f) + ") { if (learn > 0.5) wn = wk; }\n"
+            + "      else wn = mix(wn, wk, uLight.w * learn);\n"
+            + "    } else {\n"
+            + "      gone = min(1.0, gone + uForget);\n"
+            + "      if (gone >= 1.0) wn = " + WARMTH_LO + ";\n"
+            + "    }\n"
+            + "    gl_FragColor = vec4(encWarmth(wn), gone, 0.0);\n"
+            + "    return;\n"
+            + "  }\n"
+            // Texel MAX_BODY: the scene's and the skin's warmth, settled over time (COMPOSITE_VS reads it).
             + "  if (fi >= float(MAX_BODY)) {\n"
             + "    float fl;\n"
             + "    vec3 skc = skinStats(fl);\n"
@@ -353,7 +393,9 @@ final class Shaders {
      * stay below CAST_T0 for scene + skin warmth (the skin's term capped at the scene's +
      * CAST_D); the cast amount (log red/blue to take out) is CAST_K x (sum - CAST_S0), faded in
      * from CAST_T0 to CAST_T1 and capped at CAST_MAX. The frame takes CAST_FRAME of it, skin
-     * CAST_SKIN, but skin warmth never drops below CAST_FLOOR. Measured on dim/dark warm test
+     * CAST_SKIN, but skin warmth never drops below CAST_FLOOR, or below this person's own skin
+     * warmth (down to CAST_FLOOR_MIN) once the light memory has seen them in neutral light,
+     * which lets light skin lose the whole cast. Measured on dim/dark warm test
      * clips and well-lit clips (see CHANGELOG).
      */
     static final float CAST_K = 0.5f;
@@ -365,6 +407,12 @@ final class Shaders {
     static final float CAST_FRAME = 0.6f;
     static final float CAST_SKIN = 1.2f;
     static final float CAST_FLOOR = 0.45f;
+    /**
+     * Lowest skin warmth the correction may reach when the light memory has learnt this person's
+     * natural skin warmth under neutral light (light skin is ~0.1-0.4, brown ~0.45-0.85): CAST_FLOOR
+     * then gives way to it, down to here (a cool screen while learning must not make skin grey).
+     */
+    static final float CAST_FLOOR_MIN = 0.2f;
 
     static final String COMPOSITE_VS = ""
             + "#define MAX_OPS " + MAX_OPS + "\n"
@@ -377,6 +425,7 @@ final class Shaders {
             + "#define CAST_MAX " + CAST_MAX + "\n"
             + "#define CAST_SKIN " + CAST_SKIN + "\n"
             + "#define CAST_FLOOR " + CAST_FLOOR + "\n"
+            + "#define CAST_FLOOR_MIN " + CAST_FLOOR_MIN + "\n"
             + "attribute vec2 aPos;\n"
             + "uniform vec4 uPosXform;\n"
             + "uniform vec4 uPosRot;\n"
@@ -424,6 +473,9 @@ final class Shaders {
             // direction a tungsten bulb shifts skin, scaled so the skin keeps its brightness. The
             // skin takes more of it than the frame (w = its share), but is never made cooler than
             // natural skin is under neutral light (CAST_FLOOR): brown skin does not turn grey or pink.
+            // Light skin is naturally less warm than that floor, and pixels cannot tell light skin in
+            // warm light from brown skin in neutral light; so when the light memory has seen this
+            // face in neutral light it knows: the floor becomes that face's own warmth (wn).
             // The warmths come settled over time from the light memory (LIP_MEMORY_FS): measured
             // fresh each frame they jump as hands or bright objects cross the grid, and the face's
             // colour would pump. The memory keeps the skin's warmth while the face is briefly lost,
@@ -431,13 +483,15 @@ final class Shaders {
             // a typical skin colour (not this frame's refs, which come and go with the face).
             // Without the memory (8 texture units) the cast is off (uLow.y = 0).
             + "void warmCast() {\n"
-            + "  vec4 lm = texture2D(uLipMem, vec2((float(MAX_BODY) + 0.5) / float(MAX_BODY + 1), 0.5));\n"
+            + "  vec4 lm = texture2D(uLipMem, vec2((float(MAX_BODY) + 0.5) / float(MAX_BODY + 2), 0.5));\n"
             + "  float ws = decWarmth(lm.rg);\n"
             + "  float wk = decWarmth(lm.ba);\n"
+            + "  float wn = decWarmth(texture2D(uLipMem, vec2((float(MAX_BODY) + 1.5) / float(MAX_BODY + 2), 0.5)).rg);\n"
+            + "  float fl0 = wn > " + (WARMTH_LO + 0.01f) + " ? clamp(wn, CAST_FLOOR_MIN, CAST_FLOOR) : CAST_FLOOR;\n"
             + "  float sw = ws + min(wk, ws + CAST_D);\n"
             + "  float t = CAST_K * (sw - CAST_S0) * smoothstep(CAST_T0, CAST_T1, sw);\n"
             + "  t = min(t, CAST_MAX) * uLow.y;\n"
-            + "  float ts = min(CAST_SKIN * t, max(wk - CAST_FLOOR, 0.0));\n"
+            + "  float ts = min(CAST_SKIN * t, max(wk - fl0, 0.0));\n"
             + "  vec3 gn = exp(vec3(-0.3, 0.0, 0.7) * t);\n"
             + "  vec3 skc = vec3(0.78, 0.58, 0.48);\n"
             + "  vCast = vec4(gn * (dot(skc, LUMA) / max(dot(skc * gn, LUMA), 0.01)), ts / max(t, 0.001));\n"
@@ -977,7 +1031,7 @@ final class Shaders {
             // knows how this face's lips differ from its skin from frames where they showed; a
             // pixel with skin-like colour where lip colour is expected (a finger) gets no colour.
             + "#ifdef LIP_MEM\n"
-            + "      vec4 mem = texture2D(uLipMem, vec2((fi + 0.5) / float(MAX_BODY + 1), 0.5));\n"
+            + "      vec4 mem = texture2D(uLipMem, vec2((fi + 0.5) / float(MAX_BODY + 2), 0.5));\n"
             + "      vec2 dm = (mem.rg - 0.5) * (2.0 * LIP_MEM_RANGE);\n"
             + "      float use = mem.b * smoothstep(0.03, 0.07, length(dm));\n"
             + "      if (use > 0.0 && a > 0.002) {\n"
